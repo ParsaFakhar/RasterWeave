@@ -1,0 +1,19 @@
+[package]
+name = "rasterweave-cli"
+description = "RasterWeave command-line front end exposing every engine capability."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rasterweave"
+path = "src/main.rs"
+
+[dependencies]
+rasterweave-core.workspace = true
+rasterweave-formats.workspace = true
+# clap adopted at F038.
+
+[lints]
+workspace = true

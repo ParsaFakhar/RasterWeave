@@ -1,0 +1,13 @@
+[package]
+name = "rasterweave-core"
+description = "RasterWeave core engine: piece-table document, span tree, edit log, validation, sessions, replay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Adopted per feature (see HANDOFF/ARCHITECTURE.md §10); skeleton has none.
+
+[lints]
+workspace = true

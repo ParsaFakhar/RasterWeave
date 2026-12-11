@@ -1,0 +1,16 @@
+[package]
+name = "rasterweave-ui"
+description = "RasterWeave native/WASM GUI (egui/eframe) exposing the mutation engine."
+version.workspace = true
+edition.workspace = true
+# egui/eframe 0.38 require Rust 1.95 (SOURCES S04/S33, D004/D005).
+rust-version = "1.95"
+license.workspace = true
+
+[dependencies]
+rasterweave-core.workspace = true
+rasterweave-formats.workspace = true
+# egui/eframe adopted at F057. Kept out of workspace default-members (D009).
+
+[lints]
+workspace = true
