@@ -15,6 +15,7 @@ use rasterweave_core::limits::Limits;
 use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
 use rasterweave_core::preview::{PreviewLimits, PreviewOutcome};
 use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, Span, TreeBuilder};
+use rasterweave_core::tree::PathTarget;
 use rasterweave_core::validation::{Issue, Severity};
 
 use crate::bmp::fields::{self, DibVariant};
@@ -64,24 +65,50 @@ impl FormatAdapter for BmpAdapter {
         parse_bmp(bytes, limits)
     }
 
-    fn apply(&self, _editor: &mut Editor, _op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
-        // F024: the generic engine handles every op. F025 adds BMP-specific
-        // ordering/recalc hooks here.
+    fn apply(&self, editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
+        // F025: ergonomic bfType edits — the field is raw bytes, but a text
+        // value ("BA", "BM") is the natural way to name a 2-byte signature.
+        if let MutationOp::SetField { target, value: FieldValue::Text(s) } = op {
+            if target.ends_with("/bfType") {
+                if s.len() != 2 || !s.is_ascii() {
+                    return Err(MutationError::UnsupportedValue {
+                        target: target.clone(),
+                        what: "bfType must be exactly two ASCII bytes",
+                    });
+                }
+                let span = editor.tree().and_then(|tree| match tree.resolve_path(target)? {
+                    PathTarget::Field(nid, fi) => tree.node(nid)?.fields.get(fi).map(|f| f.span),
+                    _ => None,
+                });
+                if let Some(span) = span {
+                    return Ok(Some(editor.apply(&MutationOp::RawReplace { range: span, bytes: s.as_bytes().to_vec() })?));
+                }
+            }
+        }
+        // Every other op (including typed SetField on any DIB/palette field)
+        // is handled by the generic engine; dependent values are export-time
+        // policies (D021), never silently rewritten mid-session.
         Ok(None)
     }
 
-    /// F024: lossless materialization. bfSize/bfOffBits/biSizeImage recalc
-    /// policies (B02/B04/B10) arrive with F025.
+    /// Export with requested dependent-value fixups (F025; B02/B04/B10).
+    ///
+    /// Policies: `bmp.bf_size`, `bmp.bf_off_bits`, `bmp.size_image`, each
+    /// `Recalculate` / `Preserve` / `Explicit(v)` (mode defaults: Preserve
+    /// mode recalculates, Structural/Raw preserve). Fixups touch only the
+    /// materialized copy; the document and its history stay untouched.
     fn serialize(&self, editor: &Editor) -> Result<Vec<u8>, SerializeError> {
-        Ok(editor.materialize()?)
+        let mut bytes = editor.materialize()?;
+        let Some(tree) = editor.tree() else { return Ok(bytes) };
+        super::policy::apply_policies(&mut bytes, tree, editor.policies())?;
+        Ok(bytes)
     }
 
-    fn preview(&self, _doc: &Document, _lim: &PreviewLimits) -> PreviewOutcome {
-        PreviewOutcome::failed(vec![Issue::new(
-            Severity::Error,
-            "bmp.preview",
-            "BMP decoding arrives with F026; structural inspection and raw editing are available",
-        )])
+    fn preview(&self, doc: &Document, lim: &PreviewLimits) -> PreviewOutcome {
+        match doc.materialize() {
+            Ok(bytes) => super::decode::preview_bmp(&bytes, lim),
+            Err(e) => PreviewOutcome::failed(vec![Issue::new(Severity::Error, "bmp.preview", e.to_string())]),
+        }
     }
 }
 
@@ -198,7 +225,6 @@ pub fn parse_bmp(bytes: &[u8], limits: &Limits) -> ParseOutcome {
     }
 
     let mut cursor = dib_at + u64::from(size);
-    let mut bitcount = 0u16;
     let mut compression = 0u32;
     let mut clrused = 0u32;
     let mut audit: Option<PixelAudit> = None;
@@ -215,19 +241,19 @@ pub fn parse_bmp(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                 DibVariant::Core => (i32::from(u16_le(bytes, dib_at + 4).unwrap_or(0)), i32::from(u16_le(bytes, dib_at + 6).unwrap_or(0))),
                 _ => (u32_le(bytes, dib_at + 4).unwrap_or(0) as i32, u32_le(bytes, dib_at + 8).unwrap_or(0) as i32),
             };
-            match variant {
-                DibVariant::Core => bitcount = u16_le(bytes, dib_at + 10).unwrap_or(0),
-                DibVariant::Os22xShort => bitcount = u16_le(bytes, dib_at + 14).unwrap_or(0),
+            let bitcount = match variant {
+                DibVariant::Core => u16_le(bytes, dib_at + 10).unwrap_or(0),
+                DibVariant::Os22xShort => u16_le(bytes, dib_at + 14).unwrap_or(0),
                 _ => {
-                    bitcount = u16_le(bytes, dib_at + 14).unwrap_or(0);
                     compression = u32_le(bytes, dib_at + 16).unwrap_or(0);
                     clrused = u32_le(bytes, dib_at + 32).unwrap_or(0);
                     let sizeimage = u32_le(bytes, dib_at + 20).unwrap_or(0);
                     if width > 0 && height != 0 && matches!(compression, 0 | 3 | 6) {
-                        audit = Some(PixelAudit { width: width.unsigned_abs(), height: height.unsigned_abs(), bitcount, sizeimage });
+                        audit = Some(PixelAudit { width: width.unsigned_abs(), height: height.unsigned_abs(), bitcount: u16_le(bytes, dib_at + 14).unwrap_or(0), sizeimage });
                     }
+                    u16_le(bytes, dib_at + 14).unwrap_or(0)
                 }
-            }
+            };
             if matches!(variant, DibVariant::Core | DibVariant::Os22xShort) && width > 0 && height != 0 {
                 audit = Some(PixelAudit { width: width.unsigned_abs(), height: height.unsigned_abs(), bitcount, sizeimage: 0 });
             }
@@ -270,7 +296,7 @@ pub fn parse_bmp(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                     if file_len > cursor {
                         let _ = b.add_node(root, NodeKind::Malformed, "palette", Span::new(cursor, file_len - cursor), NodeFlags { malformed: true, ..NodeFlags::default() });
                     }
-                    issues.push(Issue::new(Severity::Error, "bmp.palette_size", "palette byte count overflows".into()).at_span(Span::new(cursor, file_len - cursor)));
+                    issues.push(Issue::new(Severity::Error, "bmp.palette_size", "palette byte count overflows").at_span(Span::new(cursor, file_len - cursor)));
                     return finish(b, issues);
                 };
                 if pal_bytes > file_len - cursor {
@@ -357,7 +383,7 @@ fn tail_regions(
     if let Some(bs) = bf_size {
         let bs = u64::from(bs);
         if bs == 0 {
-            issues.push(Issue::new(Severity::Warning, "bmp.bfsize", "bfSize is 0; actual file length used for the pixel array".into()).at_span(Span::new(2, 4)));
+            issues.push(Issue::new(Severity::Warning, "bmp.bfsize", "bfSize is 0; actual file length used for the pixel array").at_span(Span::new(2, 4)));
         } else if bs > file_len {
             issues.push(Issue::new(Severity::Error, "bmp.bfsize", format!("declared bfSize {bs} exceeds the actual {file_len}-byte file")).at_span(Span::new(2, 4)));
         } else if bs != file_len {
@@ -463,6 +489,7 @@ mod tests {
     use rasterweave_core::adapter::AdapterRegistry;
     use rasterweave_core::ops::{Editor, MutationOp};
     use rasterweave_core::tree::PathTarget;
+    use rasterweave_core::validation::{RecalcPolicy, ValidityMode};
     use std::sync::Arc;
 
     fn parse(bytes: &[u8]) -> ParseOutcome {
@@ -858,5 +885,223 @@ mod tests {
             let ed = Editor::new(Arc::from(mutated.clone())).with_tree(out.tree);
             assert_eq!(BmpAdapter.serialize(&ed).unwrap(), mutated);
         }
+    }
+    // --- F025: field editing + dependent recalc ---------------------------
+
+    fn editor_of(bytes: &[u8], mode: ValidityMode) -> Editor {
+        let out = parse(bytes);
+        let mut ed = Editor::new(Arc::from(bytes.to_vec())).with_tree(out.tree);
+        ed.set_mode(mode);
+        ed
+    }
+
+    fn u32_at(bytes: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    }
+
+    #[test]
+    fn typed_field_edits_every_variant() {
+        // INFO header: width/height/planes/bitcount/compression/pels/clrused.
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        for (path, value) in [
+            ("bmp/info_header/width", FieldValue::I64(7)),
+            ("bmp/info_header/height", FieldValue::I64(-7)),
+            ("bmp/info_header/planes", FieldValue::U16(2)),
+            ("bmp/info_header/bitcount", FieldValue::U16(32)),
+            ("bmp/info_header/compression", FieldValue::Enum { raw: 3, name: Some("bitfields".into()) }),
+            ("bmp/info_header/xpels_per_meter", FieldValue::I64(2835)),
+            ("bmp/info_header/clrused", FieldValue::U32(3)),
+            ("bmp/info_header/clrimportant", FieldValue::U32(1)),
+            ("bmp/file_header/bfReserved1", FieldValue::U16(0xBEEF)),
+        ] {
+            ed.apply(&MutationOp::SetField { target: path.into(), value }).unwrap();
+        }
+        let out = ed.tree().unwrap();
+        let read = |path: &str| match out.resolve_path(path) {
+            Some(PathTarget::Field(nid, fi)) => out.node(nid).unwrap().fields[fi].value.clone(),
+            _ => panic!("unresolved {path}"),
+        };
+        assert_eq!(read("bmp/info_header/width"), FieldValue::I64(7));
+        assert_eq!(read("bmp/info_header/height"), FieldValue::I64(-7));
+        assert_eq!(read("bmp/info_header/compression"), FieldValue::Enum { raw: 3, name: Some("bitfields".into()) });
+        let bytes2 = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(&bytes2[18..22], &7i32.to_le_bytes());
+        assert_eq!(&bytes2[22..26], &(-7i32).to_le_bytes());
+        assert_eq!(&bytes2[30..34], &3u32.to_le_bytes());
+        // Re-parse sees the edited values and flags the now-invalid geometry
+        // (32bpp array still holds 16 bytes) instead of repairing it.
+        let out2 = parse(&bytes2);
+        assert_eq!(field(&out2, "bmp/info_header/height"), &FieldValue::I64(-7));
+        assert!(out2.issues.iter().any(|i| i.code == "bmp.pixels_short"));
+    }
+
+    #[test]
+    fn core_and_os22x_field_edits() {
+        // CORE header uses u16 dims; OS22X short uses i32 dims at 4/8.
+        let bytes = bmp_core();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.apply(&MutationOp::SetField { target: "bmp/core_header/width".into(), value: FieldValue::U16(9) }).unwrap();
+        ed.apply(&MutationOp::SetField { target: "bmp/core_header/height".into(), value: FieldValue::U16(3) }).unwrap();
+        let out = parse(&BmpAdapter.serialize(&ed).unwrap());
+        assert_eq!(field(&out, "bmp/core_header/width"), &FieldValue::U16(9));
+
+        let bytes = bmp_os22x();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.apply(&MutationOp::SetField { target: "bmp/os22x_header/height".into(), value: FieldValue::I64(-4) }).unwrap();
+        let out = parse(&BmpAdapter.serialize(&ed).unwrap());
+        assert_eq!(field(&out, "bmp/os22x_header/height"), &FieldValue::I64(-4));
+        // V5 color-space and mask fields are editable too.
+        let bytes = bmp_v5();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.apply(&MutationOp::SetField { target: "bmp/v5_header/red_mask".into(), value: FieldValue::U32(0x00FF_0000) }).unwrap();
+        ed.apply(&MutationOp::SetField { target: "bmp/v5_header/cstypes".into(), value: FieldValue::Enum { raw: 0x5769_6E20, name: Some("windows".into()) } }).unwrap();
+        ed.apply(&MutationOp::SetField { target: "bmp/v5_header/intent".into(), value: FieldValue::Enum { raw: 1, name: Some("business".into()) } }).unwrap();
+        let out = parse(&BmpAdapter.serialize(&ed).unwrap());
+        assert_eq!(field(&out, "bmp/v5_header/cstypes"), &FieldValue::Enum { raw: 0x5769_6E20, name: Some("windows".into()) });
+        assert_eq!(field(&out, "bmp/v5_header/intent"), &FieldValue::Enum { raw: 1, name: Some("business".into()) });
+    }
+
+    #[test]
+    fn palette_entry_editing() {
+        // RGBQUAD entry: B,G,R,reserved are 1-byte fields.
+        let bytes = bmp_8bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.apply(&MutationOp::SetField { target: "bmp/palette/entry[2]/b".into(), value: FieldValue::U8(0xAB) }).unwrap();
+        ed.apply(&MutationOp::SetField { target: "bmp/palette/entry[2]/g".into(), value: FieldValue::U8(0xCD) }).unwrap();
+        ed.apply(&MutationOp::SetField { target: "bmp/palette/entry[2]/reserved".into(), value: FieldValue::U8(0xFF) }).unwrap();
+        let bytes2 = BmpAdapter.serialize(&ed).unwrap();
+        // Palette starts at 54; entry 2 occupies 62..66.
+        assert_eq!(&bytes2[62..66], &[0xAB, 0xCD, 90, 0xFF]);
+        let out = parse(&bytes2);
+        assert_eq!(field(&out, "bmp/palette/entry[2]/b"), &FieldValue::U8(0xAB));
+        assert_eq!(field(&out, "bmp/palette/entry[2]/reserved"), &FieldValue::U8(0xFF));
+
+        // RGBTRIPLE (CORE) entries have no `reserved` field.
+        let bytes = bmp_core();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.apply(&MutationOp::SetField { target: "bmp/palette/entry[1]/r".into(), value: FieldValue::U8(0x11) }).unwrap();
+        let out = parse(&BmpAdapter.serialize(&ed).unwrap());
+        assert_eq!(field(&out, "bmp/palette/entry[1]/r"), &FieldValue::U8(0x11));
+        assert!(out.tree.resolve_path("bmp/palette/entry[1]/reserved").is_none());
+    }
+
+    #[test]
+    fn preserve_export_recalculates_dependent_values() {
+        // Insert a 4-byte gap before the pixel array: the array moves, so
+        // bfSize, bfOffBits and biSizeImage must follow at export.
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Preserve);
+        ed.apply(&MutationOp::RawInsert { at: 54, bytes: vec![0xEE; 4] }).unwrap();
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(out.len(), 74);
+        assert_eq!(u32_at(&out, 2), 74, "bfSize must follow the exported length");
+        assert_eq!(u32_at(&out, 10), 58, "bfOffBits must follow the moved pixel array");
+        assert_eq!(u32_at(&out, 34), 16, "biSizeImage stays the pixel-array length");
+        // Re-open: the exported file is internally consistent.
+        let re = parse(&out);
+        assert!(!has_error(&re), "unexpected errors: {:?}", codes(&re));
+        assert!(re.issues.iter().all(|i| i.code != "bmp.bfsize" && i.code != "bmp.offbits_overlap" && i.code != "bmp.sizeimage"));
+    }
+
+    #[test]
+    fn structural_export_preserves_stale_dependent_values() {
+        // Same edit under Structural: nothing is recalculated, and reopening
+        // reports the stale offset instead of silently repairing it.
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Structural);
+        ed.apply(&MutationOp::RawInsert { at: 54, bytes: vec![0xEE; 4] }).unwrap();
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(u32_at(&out, 2), 70);
+        assert_eq!(u32_at(&out, 10), 54);
+        assert_eq!(u32_at(&out, 34), 16);
+        // Nothing was repaired: bfSize still declares 70 bytes, so the four
+        // inserted bytes re-open as trailing data and the disagreement is
+        // reported instead of silently fixed.
+        let re = parse(&out);
+        assert!(re.issues.iter().any(|i| i.code == "bmp.bfsize"));
+        assert!(re.issues.iter().any(|i| i.code == "bmp.trailing"));
+        let payload = re.tree.node(re.tree.root()).unwrap().children.iter().find_map(|&c| {
+            let n = re.tree.node(c)?;
+            (n.kind == NodeKind::Payload).then_some(n.span)
+        });
+        assert_eq!(payload, Some(Span::new(54, 16)));
+
+        // A width edit is detectable, though: 6x2 at 24bpp needs 40 bytes but
+        // only 16 exist, so reopening reports the short pixel array.
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Structural);
+        ed.apply(&MutationOp::SetField { target: "bmp/info_header/width".into(), value: FieldValue::I64(6) }).unwrap();
+        let re = parse(&BmpAdapter.serialize(&ed).unwrap());
+        assert!(re.issues.iter().any(|i| i.code == "bmp.pixels_short"));
+    }
+
+    #[test]
+    fn explicit_policies_write_controlled_values() {
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.policies_mut().set("bmp.bf_size", RecalcPolicy::Explicit(1234));
+        ed.policies_mut().set("bmp.bf_off_bits", RecalcPolicy::Explicit(4321));
+        ed.policies_mut().set("bmp.size_image", RecalcPolicy::Explicit(99));
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(u32_at(&out, 2), 1234);
+        assert_eq!(u32_at(&out, 10), 4321);
+        assert_eq!(u32_at(&out, 34), 99);
+        // Out-of-range explicit value is a policy error, never a truncation.
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        ed.policies_mut().set("bmp.bf_size", RecalcPolicy::Explicit(u64::MAX));
+        assert!(matches!(BmpAdapter.serialize(&ed), Err(SerializeError::Policy { .. })));
+    }
+
+    #[test]
+    fn per_class_policy_override_and_headerless_skip() {
+        // Preserve mode with bfSize pinned: only the pinned class is stale.
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Preserve);
+        ed.policies_mut().set("bmp.bf_size", RecalcPolicy::Preserve);
+        ed.apply(&MutationOp::RawInsert { at: 54, bytes: vec![0xEE; 4] }).unwrap();
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(u32_at(&out, 2), 70);
+        assert_eq!(u32_at(&out, 10), 58);
+
+        // Headerless DIB: no file header, so bfSize/bfOffBits have nothing to
+        // write; sizeimage still recalculates and nothing panics.
+        let bytes = bmp_headerless();
+        let mut ed = editor_of(&bytes, ValidityMode::Preserve);
+        ed.apply(&MutationOp::RawInsert { at: 40, bytes: vec![0xEE; 4] }).unwrap();
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(u32_at(&out, 20), 16, "sizeimage follows the moved pixel array");
+        assert!(parse(&out).tree.check_integrity().is_ok());
+    }
+
+    #[test]
+    fn bftype_text_edit_is_validated() {
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Raw);
+        // The adapter hook accepts a text signature; the generic engine alone
+        // would reject Text for a Bytes field (type mismatch, by design).
+        let op = MutationOp::SetField { target: "bmp/file_header/bfType".into(), value: FieldValue::Text("BA".into()) };
+        assert!(BmpAdapter.apply(&mut ed, &op).unwrap().is_some());
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(&out[0..2], b"BA");
+        let bad = MutationOp::SetField { target: "bmp/file_header/bfType".into(), value: FieldValue::Text("ABC".into()) };
+        assert!(matches!(BmpAdapter.apply(&mut ed, &bad), Err(MutationError::UnsupportedValue { .. })));
+    }
+
+    #[test]
+    fn width_edit_dependent_recalc_is_export_only() {
+        // The document keeps the stale header until export (D021); a Preserve
+        // export then rewrites bfSize/sizeimage from the actual array.
+        let bytes = bmp_24bpp();
+        let mut ed = editor_of(&bytes, ValidityMode::Preserve);
+        ed.apply(&MutationOp::SetField { target: "bmp/info_header/width".into(), value: FieldValue::I64(6) }).unwrap();
+        let logical = ed.materialize().unwrap();
+        assert_eq!(u32_at(&logical, 2), 70, "no in-session rewrite");
+        let out = BmpAdapter.serialize(&ed).unwrap();
+        assert_eq!(u32_at(&out, 2), 70);
+        assert_eq!(u32_at(&out, 34), 16);
+        // 6x2 at 24bpp needs 40 bytes but only 16 exist: flagged, not fixed.
+        let re = parse(&out);
+        assert!(re.issues.iter().any(|i| i.code == "bmp.pixels_short"));
     }
 }

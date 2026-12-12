@@ -467,7 +467,23 @@ impl Editor {
         if let Some(tree) = &mut self.tree {
             if let Some(node) = tree.node_mut(nid) {
                 if let Some(f) = node.fields.get_mut(fi) {
-                    f.value = value.clone();
+                    // Keep the field's schema type: a signed (I64) field
+                    // stays signed even when the caller supplied an unsigned
+                    // value, otherwise later edits would lose the signed
+                    // range check (BMP top-down heights, F025).
+                    f.value = if matches!(f.value, FieldValue::I64(_)) {
+                        match value {
+                            FieldValue::I64(v) => FieldValue::I64(*v),
+                            FieldValue::U8(v) => FieldValue::I64(i64::from(*v)),
+                            FieldValue::U16(v) => FieldValue::I64(i64::from(*v)),
+                            FieldValue::U32(v) => FieldValue::I64(i64::from(*v)),
+                            FieldValue::U64(v) => FieldValue::I64(*v as i64),
+                            FieldValue::Enum { raw, .. } => FieldValue::I64(*raw as i64),
+                            other => other.clone(),
+                        }
+                    } else {
+                        value.clone()
+                    };
                 }
             }
         }
@@ -732,28 +748,38 @@ fn encode_field_value(
             }
             let endian = field.endian.ok_or(MutationError::NoEncoding { target: target.into() })?;
             let raw: u64 = if matches!(field.value, FieldValue::I64(_)) {
-                if let FieldValue::I64(v) = value {
-                    let bits = width * 8;
-                    let min = -(1i128 << (bits - 1));
-                    let max = (1i128 << (bits - 1)) - 1;
-                    if i128::from(*v) < min || i128::from(*v) > max {
-                        return Err(MutationError::ValueOutOfRange {
-                            target: target.into(),
-                            value: *v as u64,
-                            max: max as u64,
-                        });
-                    }
-                    *v as u64
+                // Signed field: validate in the field's signed range, then
+                // store the two's-complement bit pattern. The unsigned
+                // range check below must not reject negative values.
+                let bits = width * 8;
+                let min = -(1i128 << (bits - 1));
+                let max = (1i128 << (bits - 1)) - 1;
+                let v: i128 = if let FieldValue::I64(v) = value {
+                    i128::from(*v)
                 } else {
-                    value.as_u64().ok_or_else(|| mismatch(value.ty()))?
+                    let raw = value.as_u64().ok_or_else(|| mismatch(value.ty()))?;
+                    i128::try_from(raw).map_err(|_| MutationError::ValueOutOfRange {
+                        target: target.into(),
+                        value: raw,
+                        max: max as u64,
+                    })?
+                };
+                if v < min || v > max {
+                    return Err(MutationError::ValueOutOfRange {
+                        target: target.into(),
+                        value: v as u64,
+                        max: max as u64,
+                    });
                 }
+                v as u64
             } else {
-                value.as_u64().ok_or_else(|| mismatch(value.ty()))?
+                let raw = value.as_u64().ok_or_else(|| mismatch(value.ty()))?;
+                let max: u64 = if width == 8 { u64::MAX } else { (1u64 << (width * 8)) - 1 };
+                if raw > max {
+                    return Err(MutationError::ValueOutOfRange { target: target.into(), value: raw, max });
+                }
+                raw
             };
-            let max: u64 = if width == 8 { u64::MAX } else { (1u64 << (width * 8)) - 1 };
-            if raw > max {
-                return Err(MutationError::ValueOutOfRange { target: target.into(), value: raw, max });
-            }
             let full = match endian {
                 Endian::Big => raw.to_be_bytes(),
                 Endian::Little => raw.to_le_bytes(),
@@ -819,6 +845,34 @@ mod tests {
             assert_eq!(tree.node(n).and_then(|x| x.fields.get(f)).map(|x| x.value.clone()), Some(FieldValue::U64(128)));
         }
         assert_eq!(ed.log().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn set_field_signed_negative() -> Result<(), MutationError> {
+        // Signed fields (I64 schema) must accept negative values and encode
+        // the two's-complement pattern; the unsigned range check must not
+        // reject them. Regression for BMP top-down heights (F025).
+        let bytes = vec![0u8; 8];
+        let mut b = TreeBuilder::new("file", Span::new(0, 8))?;
+        let root = b.root_id();
+        let hdr = b.add_node(root, NodeKind::Structure, "hdr", Span::new(0, 8), NodeFlags::default())?;
+        b.add_field(hdr, Field::new("height", Span::new(0, 4), FieldValue::I64(0)).with_endian(Endian::Little))?;
+        b.add_field(hdr, Field::new("count", Span::new(4, 4), FieldValue::U32(0)).with_endian(Endian::Little))?;
+        let tree = b.build()?;
+        let mut ed = Editor::new(Arc::from(bytes)).with_tree(tree);
+        ed.apply(&MutationOp::SetField { target: "file/hdr/height".into(), value: FieldValue::I64(-2) })?;
+        assert_eq!(&ed.materialize()?[0..4], &(-2i32).to_le_bytes());
+        // Signed field fed an unsigned substitute: still range-checked.
+        ed.apply(&MutationOp::SetField { target: "file/hdr/height".into(), value: FieldValue::U32(7) })?;
+        assert_eq!(&ed.materialize()?[0..4], &7i32.to_le_bytes());
+        // Out of the signed 32-bit range: rejected.
+        assert!(matches!(
+            ed.apply(&MutationOp::SetField { target: "file/hdr/height".into(), value: FieldValue::I64(i64::from(i32::MAX) + 1) }),
+            Err(MutationError::ValueOutOfRange { .. })
+        ));
+        // Unsigned field still rejects negatives.
+        assert!(ed.apply(&MutationOp::SetField { target: "file/hdr/count".into(), value: FieldValue::I64(-1) }).is_err());
         Ok(())
     }
 

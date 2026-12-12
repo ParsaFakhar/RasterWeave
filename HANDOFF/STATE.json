@@ -1,8 +1,8 @@
 {
-  "run": 7,
+  "run": 8,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F024",
-  "next_action": "F024: bmp parser round-trip. New crates/rasterweave-formats/src/bmp/ module: BITMAPFILEHEADER (bfType 'BM', bfSize, bfReserved, bfOffBits), DIB header size dispatch (12 CORE, 16 OS22X, 40 INFO, 52/56 V2/V3, 108 V4, 124 V5, 16/64 OS22X variants), bitfields masks (BI_BITFIELDS 16/32bpp), palette (RGBQUAD / RGBTRIPLE for CORE), pixel-array offset gaps and trailing data verbatim, negative-height top-down flag, compression enum names; total parse with issues (bad bfType, bfOffBits mismatch, declared-vs-actual sizes), unknown DIB sizes preserved verbatim; BmpAdapter registered in formats::registry with sniff; serialize(parse(b))==b fixture round-trip tests incl. malformed/truncated. Read HANDOFF/INVENTORY/bmp.md first; generated fixtures only.",
+  "current_feature": "F025",
+  "next_action": "F025: BMP field editing + dependent recalculation. Extend crates/rasterweave-formats/src/bmp/fields.rs with typed setters/validation for every DIB variant field (bfType/bfSize/bfReserved/bfOffBits, DIB size, width/height incl. top-down sign flip, planes, bitcount, compression, sizeimage, pels, clrused/clrimportant, V2\u2013V5 masks + color space), palette entry editing (RGBQUAD/RGBTRIPLE B/G/R/reserved), and a recalc-policy engine for bfSize / bfOffBits / biSizeImage analogous to png's CRC/length policies (Preserve / Recalculate / Explicit), applied at serialize time only (D021) plus an adapter apply hook for dependent-field updates after width/bitcount/clrused edits. Then F026 (pixel array + RLE4/RLE8 decoding/editing). Update INVENTORY/bmp.md B01\u2013B15 and FORMAT_MATRIX.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -288,8 +288,8 @@
     {
       "id": "F024",
       "name": "bmp: parser round-trip (all DIB variants)",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 24,
       "tier": 1,
       "depends_on": [
@@ -300,7 +300,7 @@
     {
       "id": "F025",
       "name": "bmp: field editing + dependent recalc",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 25,
       "tier": 1,

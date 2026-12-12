@@ -184,7 +184,7 @@ pub fn bmp_with_trailing() -> Vec<u8> {
 pub fn bmp_unknown_dib() -> Vec<u8> {
     let mut out = file_header(230, 214);
     out.extend_from_slice(&200u32.to_le_bytes());
-    out.extend_from_slice(std::iter::repeat_n(0xABu8, 196));
+    out.extend(std::iter::repeat_n(0xABu8, 196));
     out.extend_from_slice(&pixels_2x2_24());
     out
 }

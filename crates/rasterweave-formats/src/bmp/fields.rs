@@ -195,13 +195,12 @@ pub fn decorate_dib(
 
     let mut compression = 0u32;
     let mut sizeimage = 0u32;
-    let mut clrused = 0u32;
     if variant.has_info_fields() {
         compression = u32_le(bytes, at + 16).unwrap_or(0);
         sizeimage = u32_le(bytes, at + 20).unwrap_or(0);
         let xpels = i32_le(bytes, at + 24).unwrap_or(0);
         let ypels = i32_le(bytes, at + 28).unwrap_or(0);
-        clrused = u32_le(bytes, at + 32).unwrap_or(0);
+        let clrused = u32_le(bytes, at + 32).unwrap_or(0);
         let clrimportant = u32_le(bytes, at + 36).unwrap_or(0);
         f("compression", 16, 4, FieldValue::Enum { raw: u64::from(compression), name: compression_name(compression).map(str::to_string) });
         f("sizeimage", 20, 4, FieldValue::U32(sizeimage));

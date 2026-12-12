@@ -33,6 +33,6 @@ pub mod pixels;
 pub mod zlib;
 
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 
 pub use parse::PngAdapter;

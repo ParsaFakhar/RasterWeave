@@ -7,15 +7,23 @@
 //!   RGBTRIPLE), gaps and trailing data verbatim, declared-vs-actual
 //!   audits as issues (never silent repair).
 //! - `fields` (F024): DIB field schemas for every variant + palette
-//!   entries; `row_stride` helper. Field *editing* ops + dependent-value
-//!   recalc policies (bfSize/bfOffBits/sizeimage) arrive with F025.
-//! - `decode` (F026): own tolerant decoder incl. RLE4/RLE8 + pixel editing.
+//!   entries; `row_stride` helper. Field editing uses the generic
+//!   `SetField` op against these schemas.
+//! - `policy` (F025): dependent-value recalculation classes
+//!   `bmp.bf_size` / `bmp.bf_off_bits` / `bmp.size_image`, applied at
+//!   export time (Preserve recalculates, Structural/Raw preserve,
+//!   Explicit writes a controlled inconsistency).
+//! - `decode` (F026): own tolerant decoder (1/4/8-bit palette, 16/24/32-bit
+//!   direct color incl. bitfields masks, top-down, row padding, RLE4/RLE8)
+//!   producing an RGBA8 view for previews and pixel edits.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
 
+pub mod decode;
 pub mod fields;
 pub mod parse;
+pub mod policy;
 
 #[cfg(test)]
 mod fixture;
