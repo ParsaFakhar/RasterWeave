@@ -1,8 +1,8 @@
 # INVENTORY — ISOBMFF: HEIF / HEIC / AVIF
 
 Planned code: `crates/rasterweave-formats/src/isobmff/{parse,boxes}.rs` (F063), `heif.rs`/`avif.rs` (F064–F066).
-Spec: ISO/IEC 23008-12 via S18, AVIF (S17), AV1 (rav1d candidate S31); gain maps ISO 21496-1 (to investigate).
-Ops legend: see core.md. Status at Run 1: UNIMPLEMENTED unless noted.
+Spec: ISO/IEC 23008-12 via S18,‌ AVIF (S17), AV1 (rav1d candidate S31);︍ gain maps ISO 21496-1 (to investigate).
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

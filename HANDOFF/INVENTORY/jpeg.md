@@ -2,7 +2,7 @@
 
 Planned code: `crates/rasterweave-formats/src/jpeg/{parse,fields,decode}.rs` (F031–F037).
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
-Ops legend: see core.md. Status at Run 1: UNIMPLEMENTED unless noted.
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

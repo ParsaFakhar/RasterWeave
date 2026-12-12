@@ -1,8 +1,8 @@
 # INVENTORY — GIF (87a/89a, animation)
 
 Planned code: `crates/rasterweave-formats/src/gif/{parse,fields,decode}.rs` (F027–F030).
-Spec: GIF89a (S10); NETSCAPE2.0 looping is a de-facto application extension.
-Ops legend: see core.md. Status at Run 1: UNIMPLEMENTED unless noted.
+Spec: GIF89a (S10); NETSCAPE2.‬0 looping is a de-facto application extension.︃
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

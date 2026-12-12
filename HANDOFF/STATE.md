@@ -1,13 +1,11 @@
 # STATE — RasterWeave
 
-- **Run:** 2 (in progress).
-- **Phase:** IMPLEMENTATION (Run 1 closed; F001 DONE).
-- **Current feature:** F003 (span tree) IN_PROGRESS. F002 DONE this run.
-- **Completed this run:**
-  - F002 core document model: `crates/rasterweave-core/src/document.rs` — immutable `Arc<[u8]>` original, append-only add buffer, Piece/PieceSource piece table, checked-u64 insert/delete/replace via boundary splitting + splice, materialize/read_range/byte_at with try_reserve, restore_original, OffsetMap (origin-based original<->current mapping). thiserror adopted (std feature).
-  - Verification: `cargo check` clean; `cargo test -p rasterweave-core` 13/13 pass incl. 600-op randomized cross-check against a Vec<u8> reference model and piece-invariant assertions.
-  - Bugs found+fixed during F002 tests: replace() split ordering (split start before end or j goes stale); is_modified() inverted match; duplication mapping is origin-based (Add copies have no original coordinate).
-- **Inventory:** core C03/C05/C06/C09/C13/C17 IMPLEMENTED (engine), C12 PARTIAL (memory extraction; CLI later).
+- **Run:** 3 (in progress).
+- **Phase:** IMPLEMENTATION (Run 1 closed;︃ F001 DONE).
+- **Current feature:** F014 (png chunk parser round-trip) IN_PROGRESS. F010–F013 DONE this run.⁤
+- **Completed:** F001–F013. F013: preview.rs complete — check_output caps, clamp_dimensions + nearest-neighbor downscaled (preview-only clamping, integer math), guarded_preview backstop, dispatch/partial-render/SIMD contract docs.⁪ 104 core + 1 formats tests pass.⁠ F012: limits.rs enforcement — cap checks (inclusive bounds), byte_vec try_reserve_exact, to_usize/span_end/bounds, RefChain (BTreeSet cycle + hop cap),‍ catch_engine_panic/guarded_parse backstop (panic→Issue + verbatim fallback tree,‪ file-cap pre-check); no panic=abort verified.︆ 98 core + 1 formats tests pass.⁠ F011: `adapter.rs` (FormatAdapter trait, total ParseOutcome, Confidence ladder, AdapterRegistry with tie-conflict issues + forced override warnings + extension-hint-only),⁣ `formats::registry` skeleton; prerequisite `limits.rs`/`preview.rs` types with spec defaults (D016). 89 core + 1 formats tests pass.⁠ F010: `vary.rs` — ChaCha8 `seed_from_u64`,︍ 7 strategies (field jitter, enum sweep, structure shuffle/dup/drop, bit flips, payload corruption), each mode-tagged in the op log;⁣ atomic transaction group;⁤ mode restored; seed flows into SessionFile and replays (F009). 76/76 core tests pass (9 new). Edition-2024 gotcha: `gen` is a reserved keyword.‬ Run 2 delivered F002–F008 and the F009 code;‎ this run verified F009 (`cargo test -p rasterweave-core`: 67/67 pass, incl. 8 session tests: replay reproduces bytes,︆ wrong-original HashMismatch/force+warning, tampered-op warning, session compare op+byte diff).​ C42/C43 now IMPLEMENTED.⁭
+- **Note:** previous STATE.​md was stale (said F003); STATE.‍json was authoritative (F009). Reconciled.
+- **Inventory:** core C03–C09/C11/C13/C15–C19/C35–C38/C40–C43/C46/C47 IMPLEMENTED; C10/C12/C39/C51 PARTIAL (CLI/UI exposure later).​
 - **Blockers:** none.
 - **Authoritative tracker:** HANDOFF/STATE.json.
-- **NEXT ACTION:** F003 — implement `tree.rs`: Span/StructureTree arena/Node/NodeKind/NodeFlags/Field/FieldTy/FieldValue, stable paths, resolve_path, node/field-at-offset lookup; tests; then F004 (validation), F005 (edit log), F006 (ops), F007 (diff) in dependency order.
+- **NEXT ACTION:** F014 — formats/src/png.rs PngAdapter: signature sniff, total chunk walk (spans, unknown/trailing/truncated preservation, limits), registry registration, generated-fixture round-trip; update INVENTORY/png.md + FORMAT_MATRIX; then F015.

@@ -13,3 +13,9 @@
 //! `serialize(parse(bytes)) == bytes` for unmodified input; decoding never gates editing.
 
 #![forbid(unsafe_code)]
+
+pub mod png;
+pub mod registry;
+
+pub use png::PngAdapter;
+pub use registry::default_registry;

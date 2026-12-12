@@ -12,6 +12,7 @@ thiserror = { workspace = true, features = ["std"] } # F002: typed error values
 serde = { workspace = true } # F003: tree/field JSON inspection + session types (F008)
 serde_json = { workspace = true } # F008: session JSON (D007)
 sha2 = { workspace = true } # F008: SHA-256 content identity (C19)
+rand_chacha = { workspace = true } # F010: ChaCha8 seeded variations (C44, D011)
 
 [lints]
 workspace = true

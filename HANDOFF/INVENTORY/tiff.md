@@ -1,8 +1,8 @@
 # INVENTORY — TIFF / EXIF (classic + BigTIFF)
 
 Planned code: `crates/rasterweave-formats/src/tiff/{parse,fields,decode}.rs` (F048–F051), `src/exif/` (F052, shared engine).
-Spec: TIFF 6.0 (S11), BigTIFF (S12), Exif 3.0 DC-008-2023 (S13).
-Ops legend: see core.md. Status at Run 1: UNIMPLEMENTED unless noted.
+Spec: TIFF 6.0 (S11), BigTIFF (S12), Exif 3.⁣0 DC-008-2023 (S13).
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

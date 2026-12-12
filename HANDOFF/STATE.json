@@ -1,8 +1,8 @@
 {
-  "run": 2,
+  "run": 3,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F009",
-  "next_action": "F009: add to session.rs — replay(session, original, force) with sha256 verification (HashMismatch unless forced, explicit warnings), rebuild_from_log, modified-hash comparison; compare_sessions (op-list divergence + byte diff); tests (replay reproduces bytes, wrong-original error/force, tampered ops, compare); update INVENTORY/core.md C42/C43; then F010 seeded variation generator (ChaCha8).",
+  "current_feature": "F014",
+  "next_action": "F014: create crates/rasterweave-formats/src/png.rs \u2014 PngAdapter (id png@1): sniff 89 50 4E 47 0D 0A 1A 0A; total chunk walk (length/type/data/CRC spans as fields+nodes, ordering, unknown/private/ancillary verbatim, IEND, trailing bytes as Trailing node, truncated chunks as Malformed+issues, limits enforced); serialize default materialize; register in formats::registry::default_registry; generated-fixture round-trip smoke test (serialize(parse(bytes))==bytes); update INVENTORY/png.md + FORMAT_MATRIX.md; then F015 (critical chunk field editing + chunk ops).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -104,8 +104,8 @@
     {
       "id": "F009",
       "name": "core: session replay and compare",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 9,
       "tier": 1,
       "depends_on": [
@@ -116,8 +116,8 @@
     {
       "id": "F010",
       "name": "core: seeded variation generator",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 10,
       "tier": 1,
       "depends_on": [
@@ -128,8 +128,8 @@
     {
       "id": "F011",
       "name": "core: FormatAdapter trait, registry, sniffing",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 11,
       "tier": 1,
       "depends_on": [
@@ -140,8 +140,8 @@
     {
       "id": "F012",
       "name": "core: resource limits and hostile-input guards",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 12,
       "tier": 1,
       "depends_on": [
@@ -152,8 +152,8 @@
     {
       "id": "F013",
       "name": "core: preview pipeline contract",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 13,
       "tier": 1,
       "depends_on": [
@@ -165,7 +165,7 @@
     {
       "id": "F014",
       "name": "png: lossless chunk parser + serializer round-trip",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 14,
       "tier": 1,

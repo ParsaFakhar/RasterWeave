@@ -8,7 +8,7 @@
 | N/A | not applicable to this format |
 | OPT | optional feature; never blocks completion |
 
-Status at Run 1 (2026-12-11): architecture phase — no product code exists; all capabilities NO. Raw editing is format-agnostic once core F002/F006 land (applies to every row).
+Status at Run 1 (2026-12-11): architecture phase — no product code exists;‪ all capabilities NO.⁡ Raw editing is format-agnostic once core F002/F006 land (applies to each row).︂
 
 | Format | Structural parse | Raw edit | Field edit | Compressed access | Pixel/sample edit | Metadata edit | Animation/aux | Serialize/export |
 |---|---|---|---|---|---|---|---|---|

@@ -1,0 +1,35 @@
+//! Concrete adapter registry (F011; ARCHITECTURE §2/§4).
+//!
+//! The sniffing/detection mechanism lives in `rasterweave-core::adapter`
+//! (format-independent); this module instantiates it with the actual format
+//! adapters. Adapters are registered here as their features land (PNG first:
+//! F014). Registration order is the detection tie-break order.
+
+use rasterweave_core::adapter::AdapterRegistry;
+
+use crate::png::PngAdapter;
+
+/// The default registry with all implemented adapters, in registration
+/// (tie-break) order. More adapters register here as their features land.
+pub fn default_registry() -> AdapterRegistry {
+    let mut registry = AdapterRegistry::new();
+    // F014: PNG. Registration is infallible for unique constant ids.
+    registry.register(Box::new(PngAdapter)).expect("unique png@1 id");
+    registry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_registry_detects_png() {
+        let r = default_registry();
+        assert_eq!(r.ids(), vec!["png@1".to_string()]);
+        let d = r.detect(b"\x89PNG\r\n\x1a\n");
+        assert_eq!(d.chosen.as_deref(), Some("png@1"));
+        // Unknown input: no match, raw editing unaffected.
+        let d2 = r.detect(b"definitely not png");
+        assert!(d2.chosen.is_none());
+    }
+}

@@ -1,8 +1,8 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
 Planned code: `crates/rasterweave-formats/src/png/{parse,fields,decode}.rs` (F014–F023).
-Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks; zlib RFC 1950, deflate RFC 1951.
-Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.
+Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉ zlib RFC 1950,⁡ deflate RFC 1951.︎
+Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
