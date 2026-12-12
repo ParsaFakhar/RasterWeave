@@ -156,6 +156,68 @@ pub fn merge_idats(editor: &mut Editor) -> Result<OpOutcome, MutationError> {
     editor.apply(&MutationOp::RawReplace { range: span, bytes })
 }
 
+/// Replace the whole contiguous IDAT run with a single IDAT chunk whose
+/// data payload is `payload` (F020/F021 re-encode path). Requires at least
+/// one complete IDAT and byte-contiguous IDAT chunks (a foreign chunk in
+/// between would reorder stream bytes). The chunk frame (length + CRC) is
+/// generated; one `RawReplace` = one undo step. The tree is stale
+/// afterwards by design — re-parse to refresh.
+pub fn replace_stream(editor: &mut Editor, payload: &[u8]) -> Result<OpOutcome, MutationError> {
+    let (span, first_node, count) = {
+        let tree = editor.tree().ok_or(MutationError::TargetNotFound { target: "IDAT".into() })?;
+        let root = tree.root();
+        let r = tree.node(root).ok_or(MutationError::TargetNotFound { target: "IDAT".into() })?;
+        let mut first_idx: Option<usize> = None;
+        let mut last_idx = 0usize;
+        let mut prev_end: Option<u64> = None;
+        for (i, &c) in r.children.iter().enumerate() {
+            let n = tree.node(c).ok_or(MutationError::TargetNotFound { target: "IDAT".into() })?;
+            if n.label != "IDAT" {
+                continue;
+            }
+            if n.flags.malformed || n.span.len < 12 {
+                return Err(MutationError::OrderingViolation {
+                    target: "IDAT".into(),
+                    rule: "truncated/malformed IDAT in the stream".into(),
+                });
+            }
+            if let Some(pe) = prev_end {
+                if n.span.start != pe {
+                    return Err(MutationError::OrderingViolation {
+                        target: "IDAT".into(),
+                        rule: "IDAT chunks must be contiguous to replace the stream".into(),
+                    });
+                }
+            }
+            if first_idx.is_none() {
+                first_idx = Some(i);
+            }
+            last_idx = i;
+            prev_end = Some(n.span.start + n.span.len);
+        }
+        let Some(fi) = first_idx else {
+            return Err(MutationError::UnsupportedValue { target: "IDAT".into(), what: "no IDAT chunks to replace" });
+        };
+        // Every child between first and last must itself be a complete IDAT.
+        for &c in &r.children[fi..=last_idx] {
+            let n = tree.node(c).ok_or(MutationError::TargetNotFound { target: "IDAT".into() })?;
+            if n.label != "IDAT" {
+                return Err(MutationError::OrderingViolation {
+                    target: "IDAT".into(),
+                    rule: "non-IDAT chunk between IDATs; replacing the stream would reorder bytes".into(),
+                });
+            }
+        }
+        let first = tree.node(r.children[fi]).ok_or(MutationError::TargetNotFound { target: "IDAT".into() })?;
+        let last = tree.node(r.children[last_idx]).ok_or(MutationError::TargetNotFound { target: "IDAT".into() })?;
+        let end = last.span.checked_end().ok_or(MutationError::Overflow { what: "IDAT span end" })?;
+        (Span::new(first.span.start, end - first.span.start), r.children[fi], last_idx - fi + 1)
+    };
+    let bytes = build_chunk(b"IDAT", payload)?;
+    ensure_result_order(editor, first_node, -((count as i64) - 1), "IDAT")?;
+    editor.apply(&MutationOp::RawReplace { range: span, bytes })
+}
+
 /// Preserve-mode ordering check on the *resulting* chunk-type sequence.
 /// `extra_idats` is the signed change in IDAT count at node `nid`'s position
 /// (+1 split, -(n-1) merge). Other modes allow controlled inconsistencies.

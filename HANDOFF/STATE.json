@@ -1,8 +1,8 @@
 {
-  "run": 5,
+  "run": 6,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F019",
-  "next_action": "F019: png/decode.rs — own tolerant inflate (RFC 1951: stored/fixed/dynamic blocks, canonical Huffman, LZ77 back-references; partial output + issues on malformed/truncated input, never panics; output capped by Limits::max_inflate; flate2 oracle comparison on valid streams in tests) + scanline reconstruction (bpp from IHDR color/depth, filters 0-4 Sub/Up/Average/Paeth, row stride, Adam7 pass layout P24) + PngAdapter::preview via core preview contract (F013) + png.adler32 Recalculate now computable from decoded bytes (verify stored-vs-computed as parse issue); tests: valid 2x2 RGB8/gray/palette/16-bit fixtures decode to expected pixels, every-truncation totality, filter round-trips, Adam7 dims; update INVENTORY/png.md P21/P24/P25 + FORMAT_MATRIX decode status; then F020 (pixel/palette-index editing + re-encode).",
+  "current_feature": "F022",
+  "next_action": "F022: png/apng.rs — APNG chunk schemas + animation model. acTL (num_frames/num_plays U32, before-IDAT/dup/frame-count issues), fcTL (seq/dims/offsets/delay num-den/dispose 0-2/blend 0-1 enums; canvas bounds + sequence continuity + default-image relation), fdAT (seq + opaque frame data). Frame model scan from tree (frames: fcTL + IDAT-or-fdAT group, default-image-uses-IDAT flag), APNG validation issues (acTL missing/after IDAT, frame count mismatch, seq gaps, fdAT before fcTL, dims/offsets). Frame ops in apng.rs: renumber_sequences (atomic), delete_frame (refuse default-image frame, remove its fcTL+fdAT), duplicate_frame (copy fcTL+data, renumber), move_frame (non-default frames; refuse moving default across IDAT), insert_frame (caller-supplied zlib frame data; validate via tolerant inflate + expected size; insert fcTL+fdAT at end, renumber), with chunk-order validation in Preserve mode. Tests incl. generated valid APNG (default is frame, default not in animation, multi-fdAT), parse issues, each op, round-trip; update INVENTORY P45-P48 + FORMAT_MATRIX. Then F023.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -226,8 +226,8 @@
     {
       "id": "F019",
       "name": "png: tolerant inflate + scanline reconstruction",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 19,
       "tier": 1,
       "depends_on": [
@@ -239,8 +239,8 @@
     {
       "id": "F020",
       "name": "png: pixel/palette-index editing + re-encode",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 20,
       "tier": 1,
       "depends_on": [
@@ -251,8 +251,8 @@
     {
       "id": "F021",
       "name": "png: filter-byte and residual editing",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 21,
       "tier": 1,
       "depends_on": [
@@ -263,7 +263,7 @@
     {
       "id": "F022",
       "name": "png: APNG animation structures",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 22,
       "tier": 1,

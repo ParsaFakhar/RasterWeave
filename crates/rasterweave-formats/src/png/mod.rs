@@ -10,7 +10,11 @@
 //! - `zlib`/`idat` (F018): zlib header + deflate block inspection, IDAT
 //!   stream concat/split/merge, Adler-32 field + policy.
 //! - `decode` (F019): tolerant inflate, scanline reconstruction (filters
-//!   0–4, Adam7), RGBA8 preview. Pixel editing F020, APNG F022.
+//!   0–4, Adam7), RGBA8 preview.
+//! - `pixels` (F020): native sample/palette editing, explicit lossy-vs-
+//!   lossless RGBA8 conversion, IDAT re-encode (filters + zlib level).
+//! - `filters` (F021): filtered-stream layout/read/edit — filter selectors
+//!   and residual bytes without unfiltering. APNG structures F022.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
@@ -19,8 +23,10 @@ pub mod ancillary;
 pub mod chunks;
 pub mod decode;
 pub mod fields;
+pub mod filters;
 pub mod idat;
 pub mod parse;
+pub mod pixels;
 pub mod zlib;
 
 #[cfg(test)]

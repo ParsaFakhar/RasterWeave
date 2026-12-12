@@ -2,7 +2,7 @@
 
 Planned code: `crates/rasterweave-formats/src/webp/{parse,fields,decode}.rs` (F042–F047).
 Spec: WebP RIFF container (S14), lossless bitstream (S15), VP8 RFC 6386 (S16).
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

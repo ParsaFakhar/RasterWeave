@@ -8,6 +8,10 @@ license.workspace = true
 
 [dependencies]
 rasterweave-core.workspace = true
+# F020: typed pixel/palette editing errors.
+thiserror = { workspace = true, features = ["std"] }
+# F020: zlib encoding for IDAT re-encode (D020); decoding stays our tolerant code.
+flate2.workspace = true
 # Oracle decoders and compression helpers are adopted per adapter feature (D003/D009).
 png = { workspace = true, optional = true }
 
@@ -16,8 +20,7 @@ png = { workspace = true, optional = true }
 oracle-png = ["dep:png"]
 
 [dev-dependencies]
-# Valid-stream fixtures + oracle comparisons (D008); tolerant decode is our own code.
-flate2.workspace = true
+# (fixtures use the regular flate2 dependency; tolerant decode is our own code, D008)
 
 [lints]
 workspace = true

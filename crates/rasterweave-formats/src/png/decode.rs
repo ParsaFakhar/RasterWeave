@@ -238,6 +238,8 @@ pub struct DecodedPng {
     pub channels: u8,
     pub depth: u8,
     pub color_type: u8,
+    /// Adam7 interlacing flag from IHDR (needed for re-encode layout, F020).
+    pub interlace: bool,
     /// Unfiltered packed samples, `rowbytes * height` bytes when `ok`.
     pub samples: Vec<u8>,
     pub palette: Option<Vec<u8>>,
@@ -248,6 +250,57 @@ pub struct DecodedPng {
     pub ok: bool,
     pub partial: bool,
     pub issues: Vec<Issue>,
+}
+
+/// IHDR-only image description (no inflation or unfiltering), used by raw
+/// filtered-stream editing (F021) and available to any caller that needs
+/// the reconstruction parameters without a full decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageHeader {
+    pub width: u32,
+    pub height: u32,
+    pub depth: u8,
+    pub color_type: u8,
+    pub channels: u8,
+    pub interlace: bool,
+}
+
+/// Channels implied by a PNG color type (`None` for undefined types).
+pub fn channels_for(color_type: u8) -> Option<u8> {
+    match color_type {
+        0 => Some(1),
+        2 => Some(3),
+        3 => Some(1),
+        4 => Some(2),
+        6 => Some(4),
+        _ => None,
+    }
+}
+
+/// Read the image header without touching image data. `None` when the
+/// signature, IHDR completeness, color type, or dimensions are unusable;
+/// interlace values other than 1 are treated as none (same as `decode_png`).
+pub fn image_header(bytes: &[u8]) -> Option<ImageHeader> {
+    if !bytes.starts_with(&crate::png::parse::PNG_SIGNATURE) {
+        return None;
+    }
+    let (ihdr, _, _, _) = scan_chunks(bytes);
+    let ihdr = ihdr.filter(|d| d.len() == 13)?;
+    let be32 = |at: usize| u32::from_be_bytes([ihdr[at], ihdr[at + 1], ihdr[at + 2], ihdr[at + 3]]);
+    let (width, height) = (be32(0), be32(4));
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let depth = ihdr[8];
+    let color_type = ihdr[9];
+    Some(ImageHeader {
+        width,
+        height,
+        depth,
+        color_type,
+        channels: channels_for(color_type)?,
+        interlace: ihdr[12] == 1,
+    })
 }
 
 fn err(code: &str, msg: impl Into<String>) -> Issue {
@@ -329,14 +382,14 @@ fn unfilter_row(filter: u8, cur: &mut [u8], prev: &[u8], bpp: usize) {
 }
 
 /// Read a packed sub-byte sample (MSB-first within each byte).
-fn get_packed(row: &[u8], bit_off: usize, depth: u8) -> u8 {
+pub(crate) fn get_packed(row: &[u8], bit_off: usize, depth: u8) -> u8 {
     let byte = row.get(bit_off / 8).copied().unwrap_or(0);
     let shift = 8u8.saturating_sub(depth).saturating_sub((bit_off % 8) as u8);
     (byte >> shift) & ((1u16 << depth) - 1) as u8
 }
 
 /// Write a packed sub-byte sample (MSB-first).
-fn set_packed(row: &mut [u8], bit_off: usize, depth: u8, val: u8) {
+pub(crate) fn set_packed(row: &mut [u8], bit_off: usize, depth: u8, val: u8) {
     if let Some(b) = row.get_mut(bit_off / 8) {
         let shift = 8u8.saturating_sub(depth).saturating_sub((bit_off % 8) as u8);
         let mask = (((1u16 << depth) - 1) as u8) << shift;
@@ -345,7 +398,7 @@ fn set_packed(row: &mut [u8], bit_off: usize, depth: u8, val: u8) {
 }
 
 /// Row bytes for `width` pixels at `channels` × `depth` bits (checked).
-fn row_bytes(width: u32, channels: u8, depth: u8) -> Option<u64> {
+pub(crate) fn row_bytes(width: u32, channels: u8, depth: u8) -> Option<u64> {
     let bits = u64::from(width).checked_mul(u64::from(channels))?.checked_mul(u64::from(depth))?;
     Some(bits.div_ceil(8))
 }
@@ -403,6 +456,7 @@ pub fn decode_png(bytes: &[u8], limits: &Limits) -> DecodedPng {
             false
         }
     };
+    img.interlace = interlaced;
     img.palette = plte.map(|p| p.to_vec());
     img.trns = trns.map(|t| t.to_vec());
     if img.color_type == 3 && img.palette.is_none() {
@@ -526,7 +580,7 @@ pub fn decode_png(bytes: &[u8], limits: &Limits) -> DecodedPng {
 // ---------------------------------------------------------------------------
 
 /// Native sample value at (x, y, channel) — full precision (u16 for 16-bit).
-fn sample_at(img: &DecodedPng, x: u32, y: u32, chan: u8) -> u16 {
+pub(crate) fn sample_at(img: &DecodedPng, x: u32, y: u32, chan: u8) -> u16 {
     let rb = row_bytes(img.width, img.channels, img.depth).unwrap_or(0) as usize;
     let row = img.samples.get(y as usize * rb..(y as usize + 1) * rb).unwrap_or(&[]);
     if img.depth == 16 {
@@ -545,7 +599,7 @@ fn sample_at(img: &DecodedPng, x: u32, y: u32, chan: u8) -> u16 {
 }
 
 /// Scale a native sample to 8-bit preview precision.
-fn scale8(v: u16, depth: u8) -> u8 {
+pub(crate) fn scale8(v: u16, depth: u8) -> u8 {
     match depth {
         16 => (v >> 8) as u8,
         8 => v as u8,

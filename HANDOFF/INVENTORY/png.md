@@ -1,8 +1,8 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
-Code: `png/{parse,fields,chunks,ancillary,zlib,idat}.rs` (F014–F018 done); `decode.rs` planned (F019–F023).
-Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉ zlib RFC 1950,⁡⁡⁡ deflate RFC 1951.︎︎︎
-Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎
+Code: `png/{parse,fields,chunks,ancillary,zlib,idat,decode,pixels,filters}.rs` (F014–F021 done); `apng.rs` in progress (F022); F023 remaining.
+Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉︉ zlib RFC 1950,⁡⁡⁡⁡ deflate RFC 1951.︎︎︎︎
+Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
@@ -26,13 +26,13 @@ Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTE
 | P18 | I | IDAT chunks (multi) | idat_nodes list + concat view (idat::{idat_segments,collect_stream}, current coords); split_idat/merge_idats (single RawReplace, correct frames, contiguity enforced); raw payload replace/truncate/extend tested | I R S N D U O T | IMPLEMENTED |
 | P19 | G | zlib header CMF/FLG | zlib_header node on first IDAT: cmf/flg U8 + cm/cinfo/fcheck/fdict/flevel bit fields (SetField-tested); method/window/check-bit/dict issues (zlib.rs + idat.rs) | I R S B | IMPLEMENTED |
 | P20 | H | Deflate block structure | zlib::inspect_deflate API: stored LEN/NLEN + data spans, fixed/dynamic canonical-Huffman walk to EOB, HLIT/HDIST/HCLEN, block caps, truncation/tree issues; bit-granular blocks in stream coords (API-level, not tree nodes); edits via P18 raw ops; trailing-after-trailer warning | I | IMPLEMENTED |
-| P21 | R | Adler-32 | adler32 U32 BE field on the IDAT holding the trailer; png.adler32 policy Preserve/Explicit on export; Recalculate = clear Policy error until F019 decode; trailer split across IDATs has no single-span field (concat view + raw ops); value-vs-data verification needs F019 | I R S | PARTIAL |
-| P22 | L | Per-row filter bytes | selectors 0–4 editable | I R S V | UNIMPLEMENTED |
-| P23 | L | Filtered residuals | raw pre-reconstruction bytes | I R S | UNIMPLEMENTED |
-| P24 | L | Adam7 pass layout | 7 passes, subimage dims | I | UNIMPLEMENTED |
-| P25 | J | Pixel samples 8/16-bit | via tolerant decode; independent of structure | I R S | UNIMPLEMENTED |
-| P26 | J | Palette indexes | index-plane editing | I R S | UNIMPLEMENTED |
-| P27 | J | Re-encode IDAT | chosen filters + zlib params, explicit | S | UNIMPLEMENTED |
+| P21 | R | Adler-32 | adler32 U32 BE field on the IDAT holding the trailer; png.adler32 policy Preserve/Explicit/Recalculate on export (Recalculate inflates the IDAT stream and computes the true value; incomplete decode = clear Policy error); stored-vs-computed mismatch reported at parse time (`png.adler_mismatch`); trailer split across IDATs has no single-span field (concat view + raw ops) | I R S V | IMPLEMENTED |
+| P22 | L | Per-row filter bytes | `filters::FilteredLayout` maps every row's selector offset (packed + Adam7); `read_filtered`/`edit_filtered`/`set_filter_selector` re-deflate + replace IDAT; selector edits change reconstruction by design, round-trip tested | I R S V | IMPLEMENTED |
+| P23 | L | Filtered residuals | `filters::FilteredScanlines::residual`/`overwrite_residual`: raw filtered bytes without unfiltering; offsets validated per row; trailing inflated bytes preserved; zlib level selectable | I R S V | IMPLEMENTED |
+| P24 | L | Adam7 pass layout | `decode::adam7_passes` API: 7 passes, start/step/subimage dims (PASS_DIM/DIM tables); used by decode scatter | I | IMPLEMENTED |
+| P25 | J | Pixel samples 8/16-bit | `decode::decode_png` + `to_rgba8`: own tolerant inflate, filters 0–4, packed 1/2/4/8/16-bit, palette/tRNS/gray forms, 16→8 preview downscale, partial renders with issue reporting; independent of structure | I R S | IMPLEMENTED |
+| P26 | J | Palette indexes | `pixels::set_palette_index` (color type 3, validates PLTE range); native sample APIs cover all depths/channels; RGBA8 projection with exact/nearest palette match incl. tRNS alpha; palette entry RGB via `set_palette_entry`, per-index alpha via `set_palette_alpha` | I R S V | IMPLEMENTED |
+| P27 | J | Re-encode IDAT | `pixels::{encode_stream,edit_pixels,reencode}`: Fixed(0–4)/Adaptive/PerRow filters, zlib level 0–9 (flate2), Adam7 preserved, incomplete decodes refused, IDAT run replaced by one generated chunk (single RawReplace), tree re-parsed; pixel edits lossless by default, RGBA8 conversions require Fidelity::AllowLossy | I R S V | IMPLEMENTED |
 | P28 | Q | tEXt | keyword/text Latin-1 fields; 1–79/printable/null rules; Latin-1 SetField interception | I R S N D U | IMPLEMENTED |
 | P29 | Q/I | zTXt | keyword + method fields; compressed_text payload; inflate F018/F019 | I R S N D U | IMPLEMENTED |
 | P30 | Q | iTXt | keyword/flag/method/lang/translated/text fields; UTF-8 validation; compressed payload | I R S N D U | IMPLEMENTED |
