@@ -1,23 +1,26 @@
 # INVENTORY — BMP (DIB variants, RLE)
 
-Code: `crates/rasterweave-formats/src/bmp/{parse,fields,policy}.rs` (F024 + F025 done;⁣
-F026 pixel array + RLE editing pending).︆ Spec: Microsoft wingdi
+Code: `crates/rasterweave-formats/src/bmp/{parse,fields,policy,decode,pixels}.rs`
+(F024–F026 done).︆ Spec: Microsoft wingdi
 BITMAPFILEHEADER/BITMAPINFOHEADER/V4/V5 (S22).
 Ops legend: see core.md.
 
-Status at Run 8 (2026-12-12): F024 landed — total parse of BITMAPFILEHEADER,︄ all DIB
+Status at Run 8 (2026-12-12): F024 landed — total parse of BITMAPFILEHEADER,︄︄ all DIB
 variants (CORE 12, OS22X 16/64, INFO 40, V2 52, V3 56, V4 108, V5 124), BI_BITFIELDS /
-BI_ALPHABITFIELDS mask blocks,︌ RGBQUAD/RGBTRIPLE palettes, gaps and trailing bytes
-verbatim, RLE/embedded payloads as opaque nodes,︈ malformed-input audits as issues.︅
+BI_ALPHABITFIELDS mask blocks,︌︌ RGBQUAD/RGBTRIPLE palettes, gaps and trailing bytes
+verbatim, RLE/embedded payloads as opaque nodes,︈︈ malformed-input audits as issues.︅︅
 `serialize(parse(b)) == b` over 14 generated fixtures (28 tests). Field editing + dependent recalculation landed with F025: every DIB variant field and
 every palette entry is editable through the generic `SetField` op (signed width/height
 including negative top-down values),⁬ and export applies the `bmp.bf_size` /
 `bmp.bf_off_bits` / `bmp.size_image` policies (Preserve mode recalculates from the
-exported bytes and the located pixel array,︃ Structural/Raw preserve stale values,︌
+exported bytes and the located pixel array,︃︃ Structural/Raw preserve stale values,︌︌
 Explicit writes a controlled inconsistency).​ 37 bmp tests;‪ 140 formats + 108 core.⁢
- Field-level editing and
-dependent-value recalculation arrive with F025;⁡ pixel/RLE editing with F026 — hence most
-rows are PARTIAL (parse + inspection implemented,⁭ edit ops pending).⁠
+ F026 landed (Run 9): own tolerant decoder (1/4/8-bit palette, 16/24/32-bit direct
+incl. bitfields masks, top-down, row padding, RLE4/RLE8 with EOL/EOF/delta escapes),
+index/RGBA8 edits with fidelity control,⁫ packed + RLE re-encode,​ one-transaction payload
+replacement with explicit bfSize/biSizeImage dependent updates (D024), palette entry
+insert/delete with clrused/bfOffBits/bfSize consistency. RLE8 full-byte index bug fixed
+(regression test). 57 bmp tests;⁭ 160 formats + 108 core,⁢ zero warnings.
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
@@ -35,14 +38,14 @@ rows are PARTIAL (parse + inspection implemented,⁭ edit ops pending).⁠
 | B12 | E | biClrUsed/biClrImportant | palette counts; default-count + overrun audits; editable | I R S | IMPLEMENTED (F024/F025) |
 | B13 | K | Bitfields masks | RGB/alpha masks (V2–V5 and 12/16-byte mask block); editable | I R S | IMPLEMENTED (F024/F025) |
 | B14 | K | V4/V5 color space | CSType, endpoints, gamma, intent, profile; editable | I R S | IMPLEMENTED (F024/F025) |
-| B15 | K | Palette entries | RGBQUAD/RGBTRIPLE, per-entry nodes; b/g/r/reserved editable | I R S N D U O L | IMPLEMENTED (F024/F025; count changes F026) |
+| B15 | K | Palette entries | RGBQUAD/RGBTRIPLE, per-entry nodes; b/g/r/reserved editable; entry insert/delete keeps clrused/bfOffBits/bfSize consistent (INFO+ only) | I R S N D U O L | IMPLEMENTED (F024/F025/F026) |
 | B16 | D | Gaps between header/palette/pixels | verbatim opaque nodes | I R | IMPLEMENTED (F024) |
-| B17 | J | Pixel array | stride/padding + bottom-up/top-down, size audit | I R S | PARTIAL (F024 audit; pixel edit F026) |
-| B18 | J | Palette indexes | 1/4/8bpp index editing | I R S | PARTIAL (F024 locate; edit F026) |
-| B19 | F | Row padding/alignment | 4-byte row stride computed and audited | I R S | PARTIAL (F024 audit; edit F026) |
-| B20 | I | RLE8 stream | opaque node preserved; decode/edit pending | I R S T | PARTIAL (F024 preserve; decode F026) |
-| B21 | I | RLE4 stream | opaque node preserved; decode/edit pending | I R S T | PARTIAL (F024 preserve; decode F026) |
-| B22 | I | RLE escapes | EOL/EOF/delta codes inside preserved stream | I R S | PARTIAL (F026) |
+| B17 | J | Pixel array | stride/padding + bottom-up/top-down, size audit; RGBA8 edits re-encode packed/direct rows with zero padding | I R S V | IMPLEMENTED (F024/F026) |
+| B18 | J | Palette indexes | 1/4/8bpp index editing (set_index, range-checked) + nearest/exact RGBA mapping | I R S V | IMPLEMENTED (F026) |
+| B19 | F | Row padding/alignment | 4-byte row stride computed and audited; re-encode normalises padding | I R S | IMPLEMENTED (F024/F026) |
+| B20 | I | RLE8 stream | decode/edit/re-encode (runs ≥2, absolute mode, EOL/EOF); full-byte indices | I R S T | IMPLEMENTED (F026) |
+| B21 | I | RLE4 stream | decode/edit/re-encode incl. nibble pairing + word-aligned absolute mode | I R S T | IMPLEMENTED (F026) |
+| B22 | I | RLE escapes | EOL/EOF/delta decoded (delta regression-tested); encoder emits EOL/EOF, never needs delta | I R S | IMPLEMENTED (F026) |
 | B23 | O | Embedded PNG/JPEG BMP | BI_PNG/BI_JPEG payload opaque, preserved | I R S | IMPLEMENTED (F024) |
 | B24 | B | Trailing data | verbatim trailing node | I R T | IMPLEMENTED (F024) |
 | B25 | U | Malformed variants | bad magic, truncated DIB, offset/size/count disagreements reported as issues | I V | IMPLEMENTED (F024) |

@@ -1,8 +1,8 @@
 # MUTATION_INVENTORY — index
 
-Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈︈︈︈ `core.md` = format-independent).
-Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪‪‪‪‪ never replace entries.‎‎‎‎‎‎
-Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈︈︈︈ No product code exists yet.︇︇︇︇︇︇
+Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈︈︈︈︈ `core.md` = format-independent).
+Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪ never replace entries.‎
+Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈︈︈︈︈ No product code exists yet.︇︇︇︇︇︇︇
 
 ## Categories (TASK.md 3.2)
 
@@ -38,8 +38,8 @@ Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠⁠�
 | [core](INVENTORY/core.md) | 33 | 4 | 15 | 0 | 52 |
 | [png](INVENTORY/png.md) | 55 | 2 | 1 | 0 | 58 |
 | [jpeg](INVENTORY/jpeg.md) | 0 | 0 | 38 | 1 | 39 |
-| [gif](INVENTORY/gif.md) | 0 | 0 | 29 | 1 | 30 |
-| [bmp](INVENTORY/bmp.md) | 20 | 6 | 0 | 1 | 27 |
+| [gif](INVENTORY/gif.md) | 21 | 3 | 5 | 1 | 30 |
+| [bmp](INVENTORY/bmp.md) | 26 | 0 | 0 | 1 | 27 |
 | [tiff](INVENTORY/tiff.md) (incl. EXIF) | 0 | 0 | 42 | 0 | 42 |
 | [webp](INVENTORY/webp.md) | 0 | 0 | 31 | 0 | 31 |
 | [ico](INVENTORY/ico.md) | 0 | 0 | 16 | 0 | 16 |

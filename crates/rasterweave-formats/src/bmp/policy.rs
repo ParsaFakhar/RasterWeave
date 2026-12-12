@@ -106,7 +106,7 @@ fn payload_span(tree: &StructureTree) -> Option<Span> {
 }
 
 /// Resolve a stable field path to its current-coordinate span.
-fn field_span(tree: &StructureTree, path: &str) -> Option<Span> {
+pub(crate) fn field_span(tree: &StructureTree, path: &str) -> Option<Span> {
     match tree.resolve_path(path)? {
         PathTarget::Field(nid, fi) => tree.node(nid)?.fields.get(fi).map(|f| f.span),
         PathTarget::Node(_) => None,
@@ -115,7 +115,7 @@ fn field_span(tree: &StructureTree, path: &str) -> Option<Span> {
 
 /// Find the first field with this name anywhere in the tree (the DIB variant
 /// label is not fixed, so `biSizeImage` is located by name).
-fn field_span_by_name(tree: &StructureTree, name: &str) -> Option<Span> {
+pub(crate) fn field_span_by_name(tree: &StructureTree, name: &str) -> Option<Span> {
     fn walk(tree: &StructureTree, id: rasterweave_core::tree::NodeId, name: &str) -> Option<Span> {
         let node = tree.node(id)?;
         if let Some(f) = node.fields.iter().find(|f| f.name == name) {

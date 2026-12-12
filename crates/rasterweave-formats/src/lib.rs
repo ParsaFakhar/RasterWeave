@@ -17,9 +17,11 @@
 #![forbid(unsafe_code)]
 
 pub mod bmp;
+pub mod gif;
 pub mod png;
 pub mod registry;
 
 pub use bmp::BmpAdapter;
+pub use gif::GifAdapter;
 pub use png::PngAdapter;
 pub use registry::default_registry;

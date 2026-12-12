@@ -8,6 +8,7 @@
 use rasterweave_core::adapter::AdapterRegistry;
 
 use crate::bmp::BmpAdapter;
+use crate::gif::GifAdapter;
 use crate::png::PngAdapter;
 
 /// The default registry with all implemented adapters, in registration
@@ -18,6 +19,8 @@ pub fn default_registry() -> AdapterRegistry {
     registry.register(Box::new(PngAdapter)).expect("unique png@1 id");
     // F024: BMP/DIB.
     registry.register(Box::new(BmpAdapter)).expect("unique bmp@1 id");
+    // F027: GIF87a/89a.
+    registry.register(Box::new(GifAdapter)).expect("unique gif@1 id");
     registry
 }
 
@@ -28,7 +31,7 @@ mod tests {
     #[test]
     fn default_registry_detects_png() {
         let r = default_registry();
-        assert_eq!(r.ids(), vec!["png@1".to_string(), "bmp@1".to_string()]);
+        assert_eq!(r.ids(), vec!["png@1".to_string(), "bmp@1".to_string(), "gif@1".to_string()]);
         let d = r.detect(b"\x89PNG\r\n\x1a\n");
         assert_eq!(d.chosen.as_deref(), Some("png@1"));
         // Unknown input: no match, raw editing unaffected.

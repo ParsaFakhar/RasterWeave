@@ -51,6 +51,11 @@ pub struct DecodedBmp {
     /// Palette entries as RGBA (alpha 255 unless the RGBQUAD reserved byte is
     /// used as alpha in a 32bpp BI_ALPHABITFIELDS image).
     pub palette: Vec<[u8; 4]>,
+    /// Effective RGB masks for 16/32bpp direct color (5-5-5 / 8-8-8
+    /// defaults when the header carries none); `[0, 0, 0]` otherwise.
+    pub masks: [u32; 3],
+    /// Effective alpha mask (0 = no alpha channel; alpha reads as 255).
+    pub alpha_mask: u32,
     /// Non-fatal decode notes (clamped samples, odd padding, …).
     pub issues: Vec<Issue>,
 }
@@ -61,7 +66,6 @@ struct Header {
     height: i32,
     bitcount: u16,
     compression: u32,
-    clrused: u32,
     variant: DibVariant,
     palette_at: usize,
     palette_entries: usize,
@@ -85,6 +89,11 @@ fn u32_le(b: &[u8], at: usize) -> Option<u32> {
 pub fn decode_bmp(bytes: &[u8], limits: &Limits) -> Result<DecodedBmp, DecodeError> {
     let mut issues = Vec::new();
     let h = read_header(bytes, &mut issues)?;
+    if matches!(h.compression, 4 | 5) {
+        return Err(DecodeError::Unsupported(
+            "embedded PNG/JPEG payload (BI_PNG/BI_JPEG) is opaque".into(),
+        ));
+    }
     let out_bytes = u64::from(h.width.unsigned_abs()) * u64::from(h.height.unsigned_abs()) * 4;
     limits.check_alloc(out_bytes).map_err(|e| DecodeError::Unsupported(e.to_string()))?;
     limits
@@ -108,7 +117,19 @@ pub fn decode_bmp(bytes: &[u8], limits: &Limits) -> Result<DecodedBmp, DecodeErr
         (None, decode_direct(bytes, &h, &mut issues)?)
     };
 
-    Ok(DecodedBmp { width, height, bitcount: h.bitcount, compression: h.compression, top_down, rgba, indices, palette, issues })
+    Ok(DecodedBmp {
+        width,
+        height,
+        bitcount: h.bitcount,
+        compression: h.compression,
+        top_down,
+        rgba,
+        indices,
+        palette,
+        masks: h.masks.unwrap_or([0, 0, 0]),
+        alpha_mask: h.alpha_mask.unwrap_or(0),
+        issues,
+    })
 }
 
 /// Preview through the same decoder, with deterministic downscaling.
@@ -245,7 +266,15 @@ fn read_header(bytes: &[u8], issues: &mut Vec<Issue>) -> Result<Header, DecodeEr
         return Err(DecodeError::Truncated("pixel array offset beyond its end".into()));
     }
 
-    Ok(Header { width, height, bitcount, compression, clrused, variant, palette_at, palette_entries, pixels_at, pixels_end, masks, alpha_mask })
+    // Effective masks for 16/32bpp (5-5-5 / 8-8-8 defaults when the header
+    // carries none) so re-encoding needs no second header read.
+    let masks = masks.or(match bitcount {
+        16 => Some([0x7C00, 0x03E0, 0x001F]),
+        32 => Some([0x00FF_0000, 0x0000_FF00, 0x0000_00FF]),
+        _ => None,
+    });
+
+    Ok(Header { width, height, bitcount, compression, variant, palette_at, palette_entries, pixels_at, pixels_end, masks, alpha_mask })
 }
 
 fn read_palette(bytes: &[u8], h: &Header, issues: &mut Vec<Issue>) -> Vec<[u8; 4]> {
@@ -313,7 +342,7 @@ fn palette_to_rgba(indices: &[u8], palette: &[[u8; 4]]) -> Vec<u8> {
 }
 
 /// Shift and bit count of a color mask (masks are contiguous per channel).
-fn mask_info(mask: u32) -> (u32, u32) {
+pub(crate) fn mask_info(mask: u32) -> (u32, u32) {
     if mask == 0 {
         return (0, 0);
     }
@@ -322,7 +351,7 @@ fn mask_info(mask: u32) -> (u32, u32) {
     (shift, bits)
 }
 
-fn scale(value: u32, bits: u32) -> u8 {
+pub(crate) fn scale(value: u32, bits: u32) -> u8 {
     if bits == 0 || bits >= 8 {
         value as u8
     } else {
@@ -413,7 +442,7 @@ fn decode_rle(bytes: &[u8], h: &Header, issues: &mut Vec<Issue>) -> Result<Vec<u
                     break;
                 }
                 let idx = if bpp == 8 {
-                    value & 0x0F
+                    value
                 } else if k % 2 == 0 {
                     value >> 4
                 } else {
@@ -456,7 +485,7 @@ fn decode_rle(bytes: &[u8], h: &Header, issues: &mut Vec<Issue>) -> Result<Vec<u
                             break;
                         }
                         let idx = if bpp == 8 {
-                            data[k] & 0x0F
+                            data[k]
                         } else if k % 2 == 0 {
                             data[k / 2] >> 4
                         } else {

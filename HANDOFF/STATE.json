@@ -1,8 +1,8 @@
 {
-  "run": 8,
+  "run": 9,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F025",
-  "next_action": "F025: BMP field editing + dependent recalculation. Extend crates/rasterweave-formats/src/bmp/fields.rs with typed setters/validation for every DIB variant field (bfType/bfSize/bfReserved/bfOffBits, DIB size, width/height incl. top-down sign flip, planes, bitcount, compression, sizeimage, pels, clrused/clrimportant, V2\u2013V5 masks + color space), palette entry editing (RGBQUAD/RGBTRIPLE B/G/R/reserved), and a recalc-policy engine for bfSize / bfOffBits / biSizeImage analogous to png's CRC/length policies (Preserve / Recalculate / Explicit), applied at serialize time only (D021) plus an adapter apply hook for dependent-field updates after width/bitcount/clrused edits. Then F026 (pixel array + RLE4/RLE8 decoding/editing). Update INVENTORY/bmp.md B01\u2013B15 and FORMAT_MATRIX.",
+  "current_feature": "F028",
+  "next_action": "F028: gif field, palette, animation editing. Generic SetField already reaches every F027 schema (LSD width/height/packed bits, descriptor geometry/interlace/lct bits, GCE disposal/user_input/transparency/delay/transparent_index, NETSCAPE loop_count, comment/app sub-block data) — add tests proving edit+re-parse. New gif/edit.rs: color-table resize ops (GIF tables are 2^(size+1): insert/delete entry grows/shrinks to the next power of two with zero padding and updates lsd/gct_size or descriptor/lct_size bits; index-reference consequences documented), adapter apply hook enforcing GIF block ordering in Preserve mode for InsertNode/DeleteNode/DuplicateNode/ReorderNode (header/LSD/GCT first, trailer last, GCE immediately before its image/plain-text; mirror png check_order mechanism), Raw/Structural allow controlled inconsistencies. Update INVENTORY/gif.md G03/G06/G08/G09/G11-G17/G19 + FORMAT_MATRIX. Then F029 (LZW decode + tolerant preview).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -300,8 +300,8 @@
     {
       "id": "F025",
       "name": "bmp: field editing + dependent recalc",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 25,
       "tier": 1,
       "depends_on": [
@@ -312,8 +312,8 @@
     {
       "id": "F026",
       "name": "bmp: pixel array + RLE4/RLE8 editing",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 26,
       "tier": 1,
       "depends_on": [
@@ -324,8 +324,8 @@
     {
       "id": "F027",
       "name": "gif: parser round-trip (87a/89a blocks)",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 27,
       "tier": 1,
       "depends_on": [
@@ -336,7 +336,7 @@
     {
       "id": "F028",
       "name": "gif: field, palette, animation editing",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 28,
       "tier": 1,
