@@ -14,14 +14,17 @@
 //! - `pixels` (F020): native sample/palette editing, explicit lossy-vs-
 //!   lossless RGBA8 conversion, IDAT re-encode (filters + zlib level).
 //! - `filters` (F021): filtered-stream layout/read/edit — filter selectors
-//!   and residual bytes without unfiltering. APNG structures F022.
+//!   and residual bytes without unfiltering. APNG structures F022;
+//!   export/reopen + session sidecar F023.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
 
 pub mod ancillary;
+pub mod apng;
 pub mod chunks;
 pub mod decode;
+pub mod export;
 pub mod fields;
 pub mod filters;
 pub mod idat;

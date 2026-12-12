@@ -472,7 +472,12 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
     if label_counts.contains_key("iCCP") && label_counts.contains_key("sRGB") {
         issues.push(Issue::new(Severity::Error, "png.color_conflict", "iCCP and sRGB shall not both appear"));
     }
-    finish(b, issues)
+    let mut out = finish(b, issues);
+    // APNG cross-chunk rules (F022): frame count, sequence continuity,
+    // ordering and per-frame data. Chunk-content issues were added during
+    // decoration; these need the completed tree.
+    crate::png::apng::validate_tree(&out.tree, &mut out.issues);
+    out
 }
 
 fn finish(b: TreeBuilder, issues: Vec<Issue>) -> ParseOutcome {

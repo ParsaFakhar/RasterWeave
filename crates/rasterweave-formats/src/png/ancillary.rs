@@ -134,6 +134,10 @@ pub fn decorate_ancillary(a: &mut Anc) -> bool {
         "oFFs" => offs(a),
         "sCAL" => scal(a),
         "pCAL" => pcal(a),
+        // APNG animation chunks (F022): typed fields + validity issues.
+        "acTL" => crate::png::apng::decorate_actl(a),
+        "fcTL" => crate::png::apng::decorate_fctl(a),
+        "fdAT" => crate::png::apng::decorate_fdat(a),
         // Opaque payloads: eXIf (shared EXIF engine F052), dSIG, fRAc.
         "eXIf" | "dSIG" | "fRAc" => {}
         _ => return false,

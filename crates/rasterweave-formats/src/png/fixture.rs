@@ -106,3 +106,82 @@ pub fn png_with_stream(stream: &[u8], splits: &[usize]) -> Vec<u8> {
 pub fn valid_png() -> Vec<u8> {
     png_with_stream(&zlib_stream(&scanlines_2x2_rgb(), 6), &[])
 }
+
+// --- APNG fixtures (F022) ------------------------------------------------
+
+/// `acTL` chunk data: num_frames, num_plays (0 = loop forever).
+pub fn actl_data(num_frames: u32, num_plays: u32) -> Vec<u8> {
+    let mut d = Vec::with_capacity(8);
+    d.extend_from_slice(&num_frames.to_be_bytes());
+    d.extend_from_slice(&num_plays.to_be_bytes());
+    d
+}
+
+/// `fcTL` chunk data (26 bytes): sequence, frame rectangle, delay,
+/// dispose/blend operators.
+pub fn fctl_data(
+    seq: u32,
+    width: u32,
+    height: u32,
+    x_offset: u32,
+    y_offset: u32,
+    delay_num: u16,
+    delay_den: u16,
+    dispose_op: u8,
+    blend_op: u8,
+) -> Vec<u8> {
+    let mut d = Vec::with_capacity(26);
+    d.extend_from_slice(&seq.to_be_bytes());
+    d.extend_from_slice(&width.to_be_bytes());
+    d.extend_from_slice(&height.to_be_bytes());
+    d.extend_from_slice(&x_offset.to_be_bytes());
+    d.extend_from_slice(&y_offset.to_be_bytes());
+    d.extend_from_slice(&delay_num.to_be_bytes());
+    d.extend_from_slice(&delay_den.to_be_bytes());
+    d.push(dispose_op);
+    d.push(blend_op);
+    d
+}
+
+/// `fdAT` chunk data: sequence number + frame data bytes.
+pub fn fdat_data(seq: u32, data: &[u8]) -> Vec<u8> {
+    let mut d = Vec::with_capacity(4 + data.len());
+    d.extend_from_slice(&seq.to_be_bytes());
+    d.extend_from_slice(data);
+    d
+}
+
+/// Decode-valid APNG with `frames` frames (>= 1). `default_is_frame`
+/// controls whether the IDAT image is the first animation frame;
+/// `multi_fdat` splits each frame's zlib stream across two fdAT chunks.
+pub fn apng_png(default_is_frame: bool, frames: usize, multi_fdat: bool) -> Vec<u8> {
+    assert!(frames >= 1);
+    let mut out = SIGNATURE.to_vec();
+    out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 8, 2, 0, 0, 0)));
+    out.extend_from_slice(&chunk(b"acTL", &actl_data(frames as u32, 3)));
+    let stream = zlib_stream(&scanlines_2x2_rgb(), 6);
+    let mut seq = 0u32;
+    if default_is_frame {
+        out.extend_from_slice(&chunk(b"fcTL", &fctl_data(seq, 2, 2, 0, 0, 1, 10, 0, 0)));
+        seq += 1;
+        out.extend_from_slice(&chunk(b"IDAT", &stream));
+    } else {
+        out.extend_from_slice(&chunk(b"IDAT", &stream));
+    }
+    for _ in 0..frames - usize::from(default_is_frame) {
+        out.extend_from_slice(&chunk(b"fcTL", &fctl_data(seq, 2, 2, 0, 0, 1, 10, 0, 0)));
+        seq += 1;
+        if multi_fdat {
+            let split = stream.len() / 2;
+            out.extend_from_slice(&chunk(b"fdAT", &fdat_data(seq, &stream[..split])));
+            seq += 1;
+            out.extend_from_slice(&chunk(b"fdAT", &fdat_data(seq, &stream[split..])));
+            seq += 1;
+        } else {
+            out.extend_from_slice(&chunk(b"fdAT", &fdat_data(seq, &stream)));
+            seq += 1;
+        }
+    }
+    out.extend_from_slice(&chunk(b"IEND", &[]));
+    out
+}

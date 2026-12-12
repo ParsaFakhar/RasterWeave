@@ -1,6 +1,6 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
-Code: `png/{parse,fields,chunks,ancillary,zlib,idat,decode,pixels,filters}.rs` (F014–F021 done); `apng.rs` in progress (F022); F023 remaining.
+Code: `png/{parse,fields,chunks,ancillary,zlib,idat,decode,pixels,filters,apng}.rs` (F014–F022 done); F023 remaining.
 Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉︉ zlib RFC 1950,⁡⁡⁡⁡ deflate RFC 1951.︎︎︎︎
 Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎
 
@@ -50,10 +50,10 @@ Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTE
 | P42 | K | cICP (PNG3 HDR) | 4×U8 fields; full-range enum | I R S N D | IMPLEMENTED |
 | P43 | K | mDCV (PNG3 HDR) | 8×U16 chromaticities + 2×U32 luminance; len 24 | I R S N D | IMPLEMENTED |
 | P44 | K | cLLI (PNG3 HDR) | 2×U32 light levels; len 8 | I R S N D | IMPLEMENTED |
-| P45 | M | acTL | num_frames, num_plays | I R S N D | UNIMPLEMENTED |
-| P46 | M | fcTL | seq, dims, offsets, delay num/den, dispose/blend | I R S N D U O | UNIMPLEMENTED |
-| P47 | M/I | fdAT | seq number + frame data | I R S N D U O T | UNIMPLEMENTED |
-| P48 | M | Frame ops | add/remove/reorder frames; default-image relation | N D U O | UNIMPLEMENTED |
+| P45 | M | acTL | `num_frames`/`num_plays` U32 BE fields; length 8 rule; num_frames>0 issue; single-instance + before-IDAT ordering (parse.rs/apng.rs) | I R S N D | IMPLEMENTED |
+| P46 | M | fcTL | 26-byte schema: seq/width/height/x/y U32, delay_num/den U16, dispose_op (0–2) + blend_op (0–1) enums; length, zero-dim, enum, canvas-bounds issues; delay_den=0 info (apng.rs) | I R S N D U O | IMPLEMENTED |
+| P47 | M/I | fdAT | sequence_number U32 + opaque `frame_data` payload child under data; length>=4 + empty-payload rules; raw frame-data bytes editable (apng.rs) | I R S N D U O T | IMPLEMENTED |
+| P48 | M | Frame ops | `apng::{scan_model,renumber_sequences,delete_frame,duplicate_frame,move_frame,insert_frame}`; default-image frame protected; acTL num_frames maintained/created; one atomic RawReplace + re-parse; generated APNG fixtures (13 tests) | N D U O | IMPLEMENTED |
 | P49 | S | Chunk dependency rules | critical+ancillary order/dup/iCCP-sRGB rules as issues; Preserve-mode op enforcement; APNG seq F022 | I | IMPLEMENTED |
 | P50 | U | Malformed variants | bad CRC/length/order/dims vs data | I V | UNIMPLEMENTED |
 | P51 | B | Round-trip fixture | serialize(parse(b))==b fixture tests incl. unknown/trailing/truncated (14 tests) | X | IMPLEMENTED |

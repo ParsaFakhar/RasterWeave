@@ -12,11 +12,13 @@ Status at Run 1 (2026-12-11): architecture phase — no product code exists;‪�
 
 Update Run 4 (2026-12-12): core F002–F013 done (raw editing format-agnostic).︇︇︇ PNG structural parse YES (F014, 14 tests); PNG serialize PARTIAL (lossless materialize; export flow F023).‭‭‭ F015: critical-chunk field editing + chunk ops with Preserve-mode ordering enforcement.⁠⁠⁠ F016: CRC/length policy engine on export (recalc/preserve/explicit) + ancillary ordering rules.⁪⁪⁪ F017: all ancillary schemas + Latin-1 editing + discovered sTER/oFFs/sCAL/pCAL/dSIG/fRAc (42 formats tests).⁤⁤⁤
 
+Update Run 6 (2026-12-12): F022 done — APNG acTL/fcTL/fdAT schemas + frame model, cross-chunk validation (frame count, sequence continuity, ordering, per-frame data), and frame ops (renumber/delete/duplicate/move/insert) as atomic RawReplace + re-parse. 99 formats + 107 core tests.
+
 Update Run 5 (2026-12-12): F018 done — zlib CMF/FLG bit-field editing + check issues,︋︋ deflate block inspection API (stored/fixed/dynamic), IDAT concat view + split/merge ops, adler32 field + png.⁭⁭adler32 policy (Preserve/Explicit; Recalculate gated on F019).︍︍ Fixtures now decode-valid (flate2 dev-dep). 54 formats + 107 core tests.︊︊
 
 | Format | Structural parse | Raw edit | Field edit | Compressed access | Pixel/sample edit | Metadata edit | Animation/aux | Serialize/export |
 |---|---|---|---|---|---|---|---|---|
-| PNG (+APNG, PNG3 HDR) | YES (F014) | YES (core F006) | YES (F015–F017) | PARTIAL (F018 zlib/deflate inspect + IDAT concat/split/merge; F019 tolerant inflate + filters 0–4 + Adam7 + RGBA8 preview + adler recalc; F020 re-encode with filter/zlib choice; F021 filtered-stream layout + selector/residual editing) | PARTIAL (F019 tolerant decoder; F020 native pixel/palette-index editing + explicit-lossy RGBA8) | PARTIAL (text/color F017; EXIF F052, ICC F053) | NO (F022) | PARTIAL (materialize+policies; F023) |
+| PNG (+APNG, PNG3 HDR) | YES (F014) | YES (core F006) | YES (F015–F017) | PARTIAL (F018 zlib/deflate inspect + IDAT concat/split/merge; F019 tolerant inflate + filters 0–4 + Adam7 + RGBA8 preview + adler recalc; F020 re-encode with filter/zlib choice; F021 filtered-stream layout + selector/residual editing) | PARTIAL (F019 tolerant decoder; F020 native pixel/palette-index editing + explicit-lossy RGBA8) | PARTIAL (text/color F017; EXIF F052, ICC F053) | YES (F022: acTL/fcTL/fdAT schemas, frame model + cross-chunk validation, renumber/delete/duplicate/move/insert frame ops) | PARTIAL (materialize+policies; F023) |
 | JPEG | NO (F031) | NO (F006) | NO (F032/F035) | NO (F033) | NO (F036/F037) | NO (F034/F052–F054) | N/A | NO (F031) |
 | GIF | NO (F027) | NO (F006) | NO (F028) | NO (F029) | NO (F030) | NO (F028/F054) | NO (F028/F030) | NO (F027) |
 | BMP | NO (F024) | NO (F006) | NO (F025) | NO (F026 RLE) | NO (F026) | NO (F025 V4/V5) | N/A | NO (F024) |

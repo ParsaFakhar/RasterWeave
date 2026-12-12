@@ -1,8 +1,8 @@
 {
   "run": 6,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F022",
-  "next_action": "F022: png/apng.rs — APNG chunk schemas + animation model. acTL (num_frames/num_plays U32, before-IDAT/dup/frame-count issues), fcTL (seq/dims/offsets/delay num-den/dispose 0-2/blend 0-1 enums; canvas bounds + sequence continuity + default-image relation), fdAT (seq + opaque frame data). Frame model scan from tree (frames: fcTL + IDAT-or-fdAT group, default-image-uses-IDAT flag), APNG validation issues (acTL missing/after IDAT, frame count mismatch, seq gaps, fdAT before fcTL, dims/offsets). Frame ops in apng.rs: renumber_sequences (atomic), delete_frame (refuse default-image frame, remove its fcTL+fdAT), duplicate_frame (copy fcTL+data, renumber), move_frame (non-default frames; refuse moving default across IDAT), insert_frame (caller-supplied zlib frame data; validate via tolerant inflate + expected size; insert fcTL+fdAT at end, renumber), with chunk-order validation in Preserve mode. Tests incl. generated valid APNG (default is frame, default not in animation, multi-fdAT), parse issues, each op, round-trip; update INVENTORY P45-P48 + FORMAT_MATRIX. Then F023.",
+  "current_feature": "F023",
+  "next_action": "F023: png: export/reopen + mutation smoke. Build combined sessions on generated fixtures: structural chunk insert/delete/reorder + metadata field edits (tEXt/gAMA/IHDR) + IDAT raw payload replace + pixel edit via pixels::edit_pixels; export with PngAdapter.serialize under Preserve/Structural policies (CRC+length recalc), reopen with parse_png and verify tree/issues; when the oracle-png feature is enabled, decode the export with the png crate and verify dimensions/pixels. Add a session save/replay check (F008/F009): save the op log, replay on the pristine original with original-hash verification, compare resulting bytes to the export. Then F024 (BMP parser).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -263,8 +263,8 @@
     {
       "id": "F022",
       "name": "png: APNG animation structures",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 22,
       "tier": 1,
       "depends_on": [
