@@ -12,9 +12,12 @@
 //! root children cover the whole file; parse is total (never panics).
 
 use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, Sniff};
+use rasterweave_core::document::Document;
 use rasterweave_core::limits::Limits;
-use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, Span, StructureTree, TreeBuilder};
-use rasterweave_core::validation::{Issue, Severity};
+use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
+use rasterweave_core::preview::{PreviewLimits, PreviewOutcome};
+use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, PathTarget, Span, StructureTree, TreeBuilder};
+use rasterweave_core::validation::{Issue, Severity, ValidityMode};
 
 const GIF87A: &[u8; 6] = b"GIF87a";
 const GIF89A: &[u8; 6] = b"GIF89a";
@@ -43,6 +46,53 @@ impl FormatAdapter for GifAdapter {
 
     fn parse(&self, bytes: &[u8], limits: &Limits) -> ParseOutcome {
         parse_gif(bytes, limits)
+    }
+
+    fn apply(&self, editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
+        // F028: sub-block `data` edits in Preserve mode keep the chain
+        // well-formed — the length prefix is rebuilt and >255-byte data
+        // splits into multiple sub-blocks (GIF has no export-time length
+        // policy). Other modes leave the prefix untouched (D021).
+        if let MutationOp::SetField { target, value: FieldValue::Bytes(data) } = op {
+            if editor.policies().mode == ValidityMode::Preserve {
+                let span = editor.tree().and_then(|tree| {
+                    let PathTarget::Field(nid, fi) = tree.resolve_path(target)? else { return None };
+                    let node = tree.node(nid)?;
+                    let field = node.fields.get(fi)?;
+                    (node.label == "sub_block" && field.name == "data").then_some(node.span)
+                });
+                if let Some(span) = span {
+                    if data.is_empty() {
+                        return Err(MutationError::UnsupportedValue {
+                            target: target.clone(),
+                            what: "sub-block data must be non-empty (a zero-length block is the chain terminator); delete the sub-block instead",
+                        });
+                    }
+                    if span.len == 0 {
+                        return Err(MutationError::EmptyTarget { target: target.clone() });
+                    }
+                    let mut bytes = Vec::with_capacity(data.len() + data.len() / 255 + 1);
+                    for chunk in data.chunks(255) {
+                        bytes.push(chunk.len() as u8);
+                        bytes.extend_from_slice(chunk);
+                    }
+                    return Ok(Some(editor.apply(&MutationOp::RawReplace { range: span, bytes })?));
+                }
+            }
+        }
+        // Enforce GIF block ordering on adapter-dispatched structural ops
+        // in Preserve mode (F028); the generic engine performs the mutation.
+        crate::gif::edit::validate_op(editor, op)?;
+        Ok(None)
+    }
+
+    /// Best-effort first-frame preview (F029); full disposal/blending
+    /// compositing arrives with F030. Decoding never gates editing.
+    fn preview(&self, doc: &Document, lim: &PreviewLimits) -> PreviewOutcome {
+        match doc.materialize() {
+            Ok(bytes) => crate::gif::decode::preview_gif(&bytes, lim),
+            Err(e) => PreviewOutcome::failed(vec![Issue::new(Severity::Error, "gif.preview", e.to_string())]),
+        }
     }
 }
 
@@ -153,7 +203,7 @@ fn decorate_color_table(
         for (k, name) in ["r", "g", "b"].iter().enumerate() {
             let off = entry_at + k as u64;
             if let Some(&v) = bytes.get(usize::try_from(off).unwrap_or(usize::MAX)) {
-                let _ = b.add_field(entry, Field::new(*name, Span::new(off, 1), FieldValue::U8(v)));
+                let _ = b.add_field(entry, Field::new(*name, Span::new(off, 1), FieldValue::U8(v)).with_endian(Endian::Little));
             }
         }
     }
@@ -187,7 +237,7 @@ fn add_sub_blocks(
         let Some(sb) = add_node(b, nodes, limits, issues, parent, NodeKind::Structure, "sub_block", Span::new(at, 1 + len), NodeFlags::default()) else {
             break;
         };
-        let _ = b.add_field(sb, Field::new("length", Span::new(at, 1), FieldValue::U8(len as u8)));
+        let _ = b.add_field(sb, Field::new("length", Span::new(at, 1), FieldValue::U8(len as u8)).with_endian(Endian::Little));
         let data_start = at + 1;
         let data = bytes.get(i + 1..i + 1 + len as usize).unwrap_or_default().to_vec();
         let _ = b.add_field(sb, Field::new("data", Span::new(data_start, len), FieldValue::Bytes(data)));
@@ -248,13 +298,13 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
     let packed = bytes[10];
     let _ = b.add_field(lsd, Field::new("width", Span::new(6, 2), FieldValue::U16(canvas_w)).with_endian(Endian::Little));
     let _ = b.add_field(lsd, Field::new("height", Span::new(8, 2), FieldValue::U16(canvas_h)).with_endian(Endian::Little));
-    let _ = b.add_field(lsd, Field::new("packed", Span::new(10, 1), FieldValue::U8(packed)));
+    let _ = b.add_field(lsd, Field::new("packed", Span::new(10, 1), FieldValue::U8(packed)).with_endian(Endian::Little));
     add_bits(&mut b, lsd, "gct_flag", 10, packed, 7, 1);
     add_bits(&mut b, lsd, "color_resolution", 10, packed, 4, 3);
     add_bits(&mut b, lsd, "sort_flag", 10, packed, 3, 1);
     add_bits(&mut b, lsd, "gct_size", 10, packed, 0, 3);
-    let _ = b.add_field(lsd, Field::new("background_color_index", Span::new(11, 1), FieldValue::U8(bytes[11])));
-    let _ = b.add_field(lsd, Field::new("pixel_aspect_ratio", Span::new(12, 1), FieldValue::U8(bytes[12])));
+    let _ = b.add_field(lsd, Field::new("background_color_index", Span::new(11, 1), FieldValue::U8(bytes[11])).with_endian(Endian::Little));
+    let _ = b.add_field(lsd, Field::new("pixel_aspect_ratio", Span::new(12, 1), FieldValue::U8(bytes[12])).with_endian(Endian::Little));
     let mut cursor = 13u64;
 
     // --- Global color table (G06) ---
@@ -338,7 +388,7 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                     let _ = b.add_field(desc, Field::new("top", Span::new(cursor + 3, 2), FieldValue::U16(top)).with_endian(Endian::Little));
                     let _ = b.add_field(desc, Field::new("width", Span::new(cursor + 5, 2), FieldValue::U16(iw)).with_endian(Endian::Little));
                     let _ = b.add_field(desc, Field::new("height", Span::new(cursor + 7, 2), FieldValue::U16(ih)).with_endian(Endian::Little));
-                    let _ = b.add_field(desc, Field::new("packed", Span::new(cursor + 9, 1), FieldValue::U8(dpacked)));
+                    let _ = b.add_field(desc, Field::new("packed", Span::new(cursor + 9, 1), FieldValue::U8(dpacked)).with_endian(Endian::Little));
                     add_bits(&mut b, desc, "lct_flag", cursor + 9, dpacked, 7, 1);
                     add_bits(&mut b, desc, "interlace", cursor + 9, dpacked, 6, 1);
                     add_bits(&mut b, desc, "sort_flag", cursor + 9, dpacked, 5, 1);
@@ -351,7 +401,7 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                 }
                 if let Some(idata) = add_node(&mut b, &mut nodes, limits, &mut issues, img, NodeKind::Container, "image_data", Span::new(data_at, chain_end - data_at), NodeFlags::default()) {
                     if let Some(lh) = add_node(&mut b, &mut nodes, limits, &mut issues, idata, NodeKind::Structure, "lzw_header", Span::new(data_at, 1), NodeFlags::default()) {
-                        let _ = b.add_field(lh, Field::new("min_code_size", Span::new(data_at, 1), FieldValue::U8(min_code_size)));
+                        let _ = b.add_field(lh, Field::new("min_code_size", Span::new(data_at, 1), FieldValue::U8(min_code_size)).with_endian(Endian::Little));
                     }
                     let _ = add_node(&mut b, &mut nodes, limits, &mut issues, idata, NodeKind::Payload, "lzw_data", Span::new(data_at + 1, chain_end - data_at - 1), NodeFlags::default());
                 }
@@ -385,14 +435,14 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                         };
                         if size == 4 && chain_end >= cursor + 8 {
                             let gpacked = bytes[usize::try_from(cursor + 3).unwrap_or(usize::MAX)];
-                            let _ = b.add_field(gce, Field::new("block_size", Span::new(cursor + 2, 1), FieldValue::U8(size)));
-                            let _ = b.add_field(gce, Field::new("packed", Span::new(cursor + 3, 1), FieldValue::U8(gpacked)));
+                            let _ = b.add_field(gce, Field::new("block_size", Span::new(cursor + 2, 1), FieldValue::U8(size)).with_endian(Endian::Little));
+                            let _ = b.add_field(gce, Field::new("packed", Span::new(cursor + 3, 1), FieldValue::U8(gpacked)).with_endian(Endian::Little));
                             add_bits(&mut b, gce, "disposal", cursor + 3, gpacked, 2, 3);
                             add_bits(&mut b, gce, "user_input", cursor + 3, gpacked, 1, 1);
                             add_bits(&mut b, gce, "transparency_flag", cursor + 3, gpacked, 0, 1);
                             let delay = u16_le(bytes, cursor + 4).unwrap_or(0);
                             let _ = b.add_field(gce, Field::new("delay_time", Span::new(cursor + 4, 2), FieldValue::U16(delay)).with_endian(Endian::Little));
-                            let _ = b.add_field(gce, Field::new("transparent_index", Span::new(cursor + 6, 1), FieldValue::U8(bytes[usize::try_from(cursor + 6).unwrap_or(usize::MAX)])));
+                            let _ = b.add_field(gce, Field::new("transparent_index", Span::new(cursor + 6, 1), FieldValue::U8(bytes[usize::try_from(cursor + 6).unwrap_or(usize::MAX)])).with_endian(Endian::Little));
                             if bytes[usize::try_from(cursor + 7).unwrap_or(usize::MAX)] != 0 {
                                 issues.push(Issue::new(Severity::Warning, "gif.gce_terminator", "graphic control block not followed by a 0x00 terminator").at_span(Span::new(cursor + 7, 1)));
                             }
@@ -431,17 +481,17 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                             cursor = chain_end;
                             continue;
                         };
-                        let _ = b.add_field(h, Field::new("label", Span::new(cursor + 1, 1), FieldValue::U8(label)));
-                        let _ = b.add_field(h, Field::new("block_size", Span::new(cursor + 2, 1), FieldValue::U8(size as u8)));
+                        let _ = b.add_field(h, Field::new("label", Span::new(cursor + 1, 1), FieldValue::U8(label)).with_endian(Endian::Little));
+                        let _ = b.add_field(h, Field::new("block_size", Span::new(cursor + 2, 1), FieldValue::U8(size as u8)).with_endian(Endian::Little));
                         let is_netscape = if label == 0x01 {
                             let _ = b.add_field(h, Field::new("grid_left", Span::new(cursor + 3, 2), FieldValue::U16(u16_le(bytes, cursor + 3).unwrap_or(0))).with_endian(Endian::Little));
                             let _ = b.add_field(h, Field::new("grid_top", Span::new(cursor + 5, 2), FieldValue::U16(u16_le(bytes, cursor + 5).unwrap_or(0))).with_endian(Endian::Little));
                             let _ = b.add_field(h, Field::new("grid_width", Span::new(cursor + 7, 2), FieldValue::U16(u16_le(bytes, cursor + 7).unwrap_or(0))).with_endian(Endian::Little));
                             let _ = b.add_field(h, Field::new("grid_height", Span::new(cursor + 9, 2), FieldValue::U16(u16_le(bytes, cursor + 9).unwrap_or(0))).with_endian(Endian::Little));
-                            let _ = b.add_field(h, Field::new("cell_width", Span::new(cursor + 11, 1), FieldValue::U8(bytes[usize::try_from(cursor + 11).unwrap_or(usize::MAX)])));
-                            let _ = b.add_field(h, Field::new("cell_height", Span::new(cursor + 12, 1), FieldValue::U8(bytes[usize::try_from(cursor + 12).unwrap_or(usize::MAX)])));
-                            let _ = b.add_field(h, Field::new("foreground_index", Span::new(cursor + 13, 1), FieldValue::U8(bytes[usize::try_from(cursor + 13).unwrap_or(usize::MAX)])));
-                            let _ = b.add_field(h, Field::new("background_index", Span::new(cursor + 14, 1), FieldValue::U8(bytes[usize::try_from(cursor + 14).unwrap_or(usize::MAX)])));
+                            let _ = b.add_field(h, Field::new("cell_width", Span::new(cursor + 11, 1), FieldValue::U8(bytes[usize::try_from(cursor + 11).unwrap_or(usize::MAX)])).with_endian(Endian::Little));
+                            let _ = b.add_field(h, Field::new("cell_height", Span::new(cursor + 12, 1), FieldValue::U8(bytes[usize::try_from(cursor + 12).unwrap_or(usize::MAX)])).with_endian(Endian::Little));
+                            let _ = b.add_field(h, Field::new("foreground_index", Span::new(cursor + 13, 1), FieldValue::U8(bytes[usize::try_from(cursor + 13).unwrap_or(usize::MAX)])).with_endian(Endian::Little));
+                            let _ = b.add_field(h, Field::new("background_index", Span::new(cursor + 14, 1), FieldValue::U8(bytes[usize::try_from(cursor + 14).unwrap_or(usize::MAX)])).with_endian(Endian::Little));
                             false
                         } else {
                             let id = bytes.get(usize::try_from(cursor + 3).unwrap_or(usize::MAX)..usize::try_from(cursor + 11).unwrap_or(usize::MAX)).unwrap_or_default();
@@ -477,7 +527,7 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                             return bail_verbatim(b, root, cursor, file_len, issues);
                         };
                         if let Some(h) = add_node(&mut b, &mut nodes, limits, &mut issues, ext, NodeKind::Structure, "header", Span::new(cursor, 2), NodeFlags::default()) {
-                            let _ = b.add_field(h, Field::new("label", Span::new(cursor + 1, 1), FieldValue::U8(label)));
+                            let _ = b.add_field(h, Field::new("label", Span::new(cursor + 1, 1), FieldValue::U8(label)).with_endian(Endian::Little));
                         }
                         let _ = add_sub_blocks(&mut b, &mut nodes, limits, &mut issues, ext, bytes, cursor + 2, chain_end);
                         cursor = chain_end;
@@ -493,7 +543,7 @@ pub fn parse_gif(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                             return bail_verbatim(b, root, cursor, file_len, issues);
                         };
                         if let Some(h) = add_node(&mut b, &mut nodes, limits, &mut issues, ext, NodeKind::Structure, "header", Span::new(cursor, 2), NodeFlags::default()) {
-                            let _ = b.add_field(h, Field::new("label", Span::new(cursor + 1, 1), FieldValue::U8(label)));
+                            let _ = b.add_field(h, Field::new("label", Span::new(cursor + 1, 1), FieldValue::U8(label)).with_endian(Endian::Little));
                         }
                         let _ = add_node(&mut b, &mut nodes, limits, &mut issues, ext, NodeKind::Opaque, "data", Span::new(cursor + 2, chain_end - cursor - 2), NodeFlags { unknown: true, ..NodeFlags::default() });
                         issues.push(Issue::new(Severity::Info, "gif.unknown_extension", format!("unknown extension label 0x{label:02X} preserved verbatim")).at_span(Span::new(cursor, chain_end - cursor)));

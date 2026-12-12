@@ -1,8 +1,8 @@
 {
-  "run": 9,
+  "run": 10,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F028",
-  "next_action": "F028: gif field, palette, animation editing. Generic SetField already reaches every F027 schema (LSD width/height/packed bits, descriptor geometry/interlace/lct bits, GCE disposal/user_input/transparency/delay/transparent_index, NETSCAPE loop_count, comment/app sub-block data) — add tests proving edit+re-parse. New gif/edit.rs: color-table resize ops (GIF tables are 2^(size+1): insert/delete entry grows/shrinks to the next power of two with zero padding and updates lsd/gct_size or descriptor/lct_size bits; index-reference consequences documented), adapter apply hook enforcing GIF block ordering in Preserve mode for InsertNode/DeleteNode/DuplicateNode/ReorderNode (header/LSD/GCT first, trailer last, GCE immediately before its image/plain-text; mirror png check_order mechanism), Raw/Structural allow controlled inconsistencies. Update INVENTORY/gif.md G03/G06/G08/G09/G11-G17/G19 + FORMAT_MATRIX. Then F029 (LZW decode + tolerant preview).",
+  "current_feature": "F029",
+  "next_action": "F029: gif LZW stream access + tolerant decoder. New crates/rasterweave-formats/src/gif/decode.rs: own GIF LZW decoder (variable-width codes starting min_code_size+1, clear=2^mcs, EOI=clear+1, table reset on clear, deferred-clear handling, 12-bit cap; concatenate sub-block chain bytes; tolerant: partial index output + issues on bad code size/truncation/missing EOI, never panics); interlace 4-pass row order (start 0 step 8, start 4 step 8, start 2 step 4, start 1 step 2); first-frame preview via FormatAdapter::preview (index->RGBA8 through GCT/LCT + GCE transparent index; full disposal compositing is F030) following bmp/decode.rs preview_bmp pattern (PreviewOutcome/PreviewLimits); sub-block-aware lzw_data raw replace helper (re-chunk <=255 + terminator). Oracles: weezl 0.2.1 (workspace dep, S04) for differential LZW decode; gif 0.14.2 optional. Tests: 1x1 clear/pixel/EOI fixture decode, animated frame indices, interlace order, truncation/garbage tolerance, raw-replace round-trip, oracle agreement. Update INVENTORY/gif.md G10/G22/G23 (+G24 partial if decode-only), FORMAT_MATRIX, TEST_PLAN. Then F030 (pixel-index editing + frame operations).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -336,8 +336,8 @@
     {
       "id": "F028",
       "name": "gif: field, palette, animation editing",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 28,
       "tier": 1,
       "depends_on": [
@@ -348,7 +348,7 @@
     {
       "id": "F029",
       "name": "gif: LZW stream access + tolerant decoder",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 29,
       "tier": 1,

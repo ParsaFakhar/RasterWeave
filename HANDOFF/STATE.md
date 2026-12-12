@@ -1,30 +1,34 @@
 # STATE — RasterWeave
 
-- **Run:** 9 (in progress).
-- **Phase:** IMPLEMENTATION (Run 1 closed;︃ F001 DONE).
-- **Current feature:** F027 (GIF parser round-trip) starting. F026 DONE.
-- **Completed:** F001–F026. This run: (a) verified F025, which the previous session had
-  implemented (commit 4b688de) without updating STATE — 37 bmp tests green;⁭ (b) F026:
-  new bmp/pixels.rs (index/RGBA8 edits with LosslessOnly/AllowLossy fidelity, packed
-  1/4/8/16/24/32bpp re-encode with stride padding + row order,⁪ RLE4/RLE8 re-encode with
-  runs/absolute/EOL/EOF, edit_pixels/reencode as one undoable transaction with explicit
-  bfSize/biSizeImage dependent updates (D024) + tree resync, palette entry insert/delete
-  with clrused/bfOffBits/bfSize consistency); fixed decode.︊rs RLE8 full-byte index bug
-  (`& 0x0F`),︎ added BI_PNG/BI_JPEG decode guard,‪ removed dead clrused field,⁫ exposed
-  effective masks on DecodedBmp.︆ 20 new tests;‎ suite 108 core + 160 formats,⁬ zero warnings.
-- **Session-start:** init.sh ok (cargo/rustc 1.100.1). TASK.‌md drift restored from 9972a37
-  (fifth occurrence, D023); upload was GitHub UI text,︈ not LAST_RUN.md — no amendments.
-- **Gotchas:** structural ops leave the tree stale — re-parse + `set_tree` before using
-  tree-derived spans; `edit_pixels` decodes the logical document,⁡ so length-changing
-  metadata edits must come after pixel edits (D021); pixel/palette edits update dependent
-  headers in-transaction (D024), export policies still override (D021); `flate2` is a
-  normal formats dependency (D020).
-- **Inventory:** BMP all 26 applicable rows IMPLEMENTED (B27 N/A); index counts 26/0/0/1.
+- **Run:** 10 (in progress).
+- **Phase:** IMPLEMENTATION (Run 1 closed; F001 DONE).
+- **Current feature:** F029 (gif LZW stream access + tolerant decoder) IN_PROGRESS.
+- **Completed:** F001–F028. This run: (a) session start per LAST_RUN — one workspace
+  test run (green), STATE.md synced, TASK.md watermark drift restored from 9972a37
+  (sixth occurrence, D025, LAST_RUN-authorized); (b) F028: new gif/edit.rs — typed
+  SetField edit+re-parse proven for every F027 schema; quantized GCT/LCT
+  insert/delete/resize (2^(size+1), zero padding, gct_size/lct_size bits updated
+  in-transaction + re-parse); Preserve-mode block ordering (check_order/validate_op
+  mirroring png: header/LSD/GCT first, trailer last, GCE immediately before its
+  image/plain-text; Structural/Raw allow controlled inconsistencies); adapter apply
+  hook rebuilds sub-block length prefixes and splits >255-byte data in Preserve
+  (D026); fixed F027 schema gap — all 18 U8 fields now carry endian metadata.
+  26 new tests; suite 108 core + 202 formats, zero warnings.
+- **Gotchas:** structural ops leave the tree stale — re-parse + `set_tree` before
+  using tree-derived spans (gif edit ops resync internally); generic SetField needs
+  endian metadata even on U8 fields; GIF single-entry delete zero-pads (never shrinks
+  a power-of-two table) — use resize_color_table to drop steps (D026); palette ops
+  never remap index references; `edit_pixels` decodes the logical document, so
+  length-changing metadata edits must come after pixel edits (D021); pixel/palette
+  edits update dependent headers in-transaction (D024), export policies still
+  override (D021); `flate2` is a normal formats dependency (D020).
+- **Inventory:** GIF 21 implemented / 3 partial / 5 unimplemented / 1 N/A (30 rows);
+  F028 upgraded G03/G06/G08/G09/G11–G17/G19/G21 notes; G10/G22/G23 await F029.
 - **Blockers:** none.
 - **Authoritative tracker:** HANDOFF/STATE.json.
-- **NEXT ACTION:** F027 — GIF parser round-trip: new crates/rasterweave-formats/src/gif/
-  (parse.rs + fixture.rs): header 87a/89a, LSD + packed flags,︉ GCT/LCT, image descriptors,
-  LZW min-code-size + sub-block chains opaque (F029 decodes), GCE/plain-text/comment/
-  application (NETSCAPE2.0) extensions, unknown extensions verbatim,⁮ trailer + trailing,
-  truncated blocks as malformed nodes,︂ total parse with issues,‍ fixture round-trips,
-  GifAdapter registered with sniff ladder.⁮ Read INVENTORY/gif.md first. Then F028.
+- **NEXT ACTION:** F029 — new gif/decode.rs: own tolerant GIF LZW decoder
+  (variable-width codes, clear/EOI, deferred clear, 12-bit cap, sub-block chain
+  concat, partial output + issues), interlace 4-pass order, first-frame RGBA8 preview
+  via FormatAdapter::preview (bmp/decode.rs pattern), sub-block-aware lzw_data raw
+  replace; weezl 0.2.1 oracle (already a workspace dep, S04). Update INVENTORY/gif.md
+  G10/G22/G23 + FORMAT_MATRIX + TEST_PLAN. Then F030.
