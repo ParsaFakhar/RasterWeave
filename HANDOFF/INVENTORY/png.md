@@ -1,8 +1,8 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
-Code: `png/{parse,fields,chunks,ancillary}.rs` (F014–F017 done); `zlib.rs`/`decode.rs` planned (F018–F023).
-Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉ zlib RFC 1950,⁡⁡ deflate RFC 1951.︎︎
-Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎
+Code: `png/{parse,fields,chunks,ancillary,zlib,idat}.rs` (F014–F018 done); `decode.rs` planned (F019–F023).
+Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉ zlib RFC 1950,⁡⁡⁡ deflate RFC 1951.︎︎︎
+Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
@@ -23,10 +23,10 @@ Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTE
 | P15 | K | PLTE entries + count | entry nodes r/g/b under data; count derived; length/count/forbidden rules | I R S N D U O L | IMPLEMENTED |
 | P16 | K | tRNS (palette form) | alpha nodes; count rule incl. tRNS-before-PLTE retroactive check | I R S N D L | IMPLEMENTED |
 | P17 | K | tRNS (gray/RGB form) | gray U16 / RGB 3xU16 fields; length + forbidden rules | I R S | IMPLEMENTED |
-| P18 | I | IDAT chunks (multi) | ordered IDAT list (fields::idat_nodes); concat/split/raw replace F018 | I R S N D U O T | PARTIAL |
-| P19 | G | zlib header CMF/FLG | compression info/window, check bits, dict flag | I R S B | UNIMPLEMENTED |
-| P20 | H | Deflate block structure | stored/fixed/dynamic; huffman trees inspect | I R S | UNIMPLEMENTED |
-| P21 | R | Adler-32 | recalc/preserve policy | I R S | UNIMPLEMENTED |
+| P18 | I | IDAT chunks (multi) | idat_nodes list + concat view (idat::{idat_segments,collect_stream}, current coords); split_idat/merge_idats (single RawReplace, correct frames, contiguity enforced); raw payload replace/truncate/extend tested | I R S N D U O T | IMPLEMENTED |
+| P19 | G | zlib header CMF/FLG | zlib_header node on first IDAT: cmf/flg U8 + cm/cinfo/fcheck/fdict/flevel bit fields (SetField-tested); method/window/check-bit/dict issues (zlib.rs + idat.rs) | I R S B | IMPLEMENTED |
+| P20 | H | Deflate block structure | zlib::inspect_deflate API: stored LEN/NLEN + data spans, fixed/dynamic canonical-Huffman walk to EOB, HLIT/HDIST/HCLEN, block caps, truncation/tree issues; bit-granular blocks in stream coords (API-level, not tree nodes); edits via P18 raw ops; trailing-after-trailer warning | I | IMPLEMENTED |
+| P21 | R | Adler-32 | adler32 U32 BE field on the IDAT holding the trailer; png.adler32 policy Preserve/Explicit on export; Recalculate = clear Policy error until F019 decode; trailer split across IDATs has no single-span field (concat view + raw ops); value-vs-data verification needs F019 | I R S | PARTIAL |
 | P22 | L | Per-row filter bytes | selectors 0–4 editable | I R S V | UNIMPLEMENTED |
 | P23 | L | Filtered residuals | raw pre-reconstruction bytes | I R S | UNIMPLEMENTED |
 | P24 | L | Adam7 pass layout | 7 passes, subimage dims | I | UNIMPLEMENTED |

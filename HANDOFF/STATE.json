@@ -1,8 +1,8 @@
 {
-  "run": 4,
+  "run": 5,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F018",
-  "next_action": "F018: png/zlib.rs + IDAT ops — zlib CMF/FLG header fields on first IDAT (CM/CINFO/FCHECK/FDICT/FLEVEL bits, check-bit issues), Adler-32 field on last IDAT + png.adler32 policy (Preserve/Explicit now; Recalculate needs decode, clear Policy error until F019), deflate block inspection API (bit reader, stored LEN/NLEN, fixed/dynamic canonical-Huffman walk to EOB, dynamic HLIT/HDIST/HCLEN), IDAT stream concat view + split_idat/merge_idats ops, raw payload replace/truncate/extend tests; adopt flate2 (rust_backend) for valid-stream fixtures; update INVENTORY/png.md P18–P21 + FORMAT_MATRIX compressed access; then F019 (tolerant inflate + scanline reconstruction).",
+  "current_feature": "F019",
+  "next_action": "F019: png/decode.rs — own tolerant inflate (RFC 1951: stored/fixed/dynamic blocks, canonical Huffman, LZ77 back-references; partial output + issues on malformed/truncated input, never panics; output capped by Limits::max_inflate; flate2 oracle comparison on valid streams in tests) + scanline reconstruction (bpp from IHDR color/depth, filters 0-4 Sub/Up/Average/Paeth, row stride, Adam7 pass layout P24) + PngAdapter::preview via core preview contract (F013) + png.adler32 Recalculate now computable from decoded bytes (verify stored-vs-computed as parse issue); tests: valid 2x2 RGB8/gray/palette/16-bit fixtures decode to expected pixels, every-truncation totality, filter round-trips, Adam7 dims; update INVENTORY/png.md P21/P24/P25 + FORMAT_MATRIX decode status; then F020 (pixel/palette-index editing + re-encode).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -214,8 +214,8 @@
     {
       "id": "F018",
       "name": "png: IDAT/zlib payload access",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 18,
       "tier": 1,
       "depends_on": [
@@ -226,7 +226,7 @@
     {
       "id": "F019",
       "name": "png: tolerant inflate + scanline reconstruction",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 19,
       "tier": 1,

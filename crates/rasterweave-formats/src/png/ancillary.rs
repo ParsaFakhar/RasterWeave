@@ -533,7 +533,6 @@ fn pcal(a: &mut Anc) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::png::fixture::{chunk, ihdr_data, minimal_png, SIGNATURE};
     use crate::png::parse::parse_png;
     use rasterweave_core::adapter::{FormatAdapter, ParseOutcome};

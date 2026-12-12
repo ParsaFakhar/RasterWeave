@@ -2,7 +2,7 @@
 
 Planned code: `crates/rasterweave-formats/src/bmp/{parse,fields,decode}.rs` (F024–F026).
 Spec: Microsoft wingdi BITMAPFILEHEADER/BITMAPINFOHEADER/V4/V5 (S22).
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

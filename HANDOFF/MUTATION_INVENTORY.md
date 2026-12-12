@@ -1,8 +1,8 @@
 # MUTATION_INVENTORY — index
 
-Details live in `INVENTORY/<format>.md` shards (one per format;︈︈ `core.md` = format-independent).
-Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪ never replace entries.‎‎
-Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈ No product code exists yet.︇︇
+Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈ `core.md` = format-independent).
+Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪‪ never replace entries.‎‎‎
+Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈ No product code exists yet.︇︇︇
 
 ## Categories (TASK.md 3.2)
 

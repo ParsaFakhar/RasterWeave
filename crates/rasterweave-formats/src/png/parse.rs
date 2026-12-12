@@ -10,9 +10,11 @@
 use std::collections::BTreeMap;
 
 use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, SerializeError, Sniff};
-use rasterweave_core::checksum::{crc32, Crc32};
+use rasterweave_core::document::Document;
+use rasterweave_core::preview::{PreviewLimits, PreviewOutcome};
+use rasterweave_core::checksum::{adler32, crc32, Crc32};
 use rasterweave_core::limits::{to_usize, LimitError, Limits};
-use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeKind, PathTarget, Span, TreeBuilder};
+use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, PathTarget, Span, TreeBuilder};
 use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
 use rasterweave_core::validation::{Issue, RecalcPolicy, Severity};
 
@@ -105,7 +107,7 @@ impl FormatAdapter for PngAdapter {
 
     /// Export with *requested* CRC/length policy fixups (F016; TASK 3.5).
     ///
-    /// Policies: `png.chunk_crc` and `png.chunk_length`, each
+    /// Policies: `png.chunk_crc`, `png.chunk_length`, `png.adler32`, each
     /// `Recalculate` / `Preserve` / `Explicit(v)` (mode defaults: Preserve
     /// mode recalculates, Structural/Raw preserve). Fixups are applied to a
     /// materialized *copy* — the document and its history are never touched,
@@ -117,7 +119,11 @@ impl FormatAdapter for PngAdapter {
         let Some(tree) = editor.tree() else { return Ok(bytes) };
         let crc_policy = editor.policies().get("png.chunk_crc");
         let len_policy = editor.policies().get("png.chunk_length");
-        if matches!(crc_policy, RecalcPolicy::Preserve) && matches!(len_policy, RecalcPolicy::Preserve) {
+        let adler_policy = editor.policies().get("png.adler32");
+        if matches!(crc_policy, RecalcPolicy::Preserve)
+            && matches!(len_policy, RecalcPolicy::Preserve)
+            && matches!(adler_policy, RecalcPolicy::Preserve)
+        {
             return Ok(bytes);
         }
         let write_u32 = |bytes: &mut Vec<u8>, at: usize, v: u64, what: &str| -> Result<(), SerializeError> {
@@ -154,10 +160,56 @@ impl FormatAdapter for PngAdapter {
                 RecalcPolicy::Preserve => {}
             }
         }
+        // Adler-32 policy (F018/F019; P21). The trailer position is known
+        // only when the deflate walk reached it (`adler32` field on the
+        // last IDAT). Recalculate inflates the IDAT stream and computes
+        // the true value; an incomplete decode is a clear policy error,
+        // never a silent skip or guess.
+        if !matches!(adler_policy, RecalcPolicy::Preserve) {
+            let adler_span = root_node.children.iter().rev().find_map(|&cid| {
+                let n = tree.node(cid)?;
+                if n.label != "IDAT" || n.flags.malformed || n.flags.trailing {
+                    return None;
+                }
+                n.fields.iter().find(|f| f.name == "adler32").map(|f| f.span)
+            });
+            if let Some(span) = adler_span {
+                if let (Ok(at), Ok(end)) = (to_usize(span.start), to_usize(span.start + 4)) {
+                    if end <= bytes.len() {
+                        match adler_policy {
+                            RecalcPolicy::Recalculate => {
+                                // F019: compute from the tolerantly inflated
+                                // IDAT stream; refuse on incomplete decode.
+                                let (stream, _) = crate::png::idat::collect_stream(editor).map_err(|e| SerializeError::Policy {
+                                    message: format!("png.adler32 Recalculate: {e}"),
+                                })?;
+                                let inf = crate::png::decode::tolerant_inflate(&stream, &Limits::default());
+                                if !inf.complete {
+                                    return Err(SerializeError::Policy {
+                                        message: "png.adler32 Recalculate: IDAT stream did not decode completely; cannot compute Adler-32".into(),
+                                    });
+                                }
+                                let v = adler32(&inf.data);
+                                bytes[at..at + 4].copy_from_slice(&v.to_be_bytes());
+                            }
+                            RecalcPolicy::Explicit(v) => write_u32(&mut bytes, at, v, "explicit Adler-32")?,
+                            RecalcPolicy::Preserve => {}
+                        }
+                    }
+                }
+            }
+        }
         Ok(bytes)
     }
 
-    // preview: default unavailable until the tolerant decoder (F019).
+    /// Best-effort tolerant preview (F019): own inflate + unfilter +
+    /// Adam7 + RGBA8; partial renders and issues per the F013 contract.
+    fn preview(&self, doc: &Document, lim: &PreviewLimits) -> PreviewOutcome {
+        match doc.materialize() {
+            Ok(bytes) => crate::png::decode::preview_png(&bytes, lim),
+            Err(e) => PreviewOutcome::failed(vec![Issue::new(Severity::Error, "png.preview", e.to_string())]),
+        }
+    }
 }
 
 fn read_u32_be(bytes: &[u8], at: u64) -> Option<u32> {
@@ -219,6 +271,7 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
     let mut saw_iend = false;
     let mut ctx = ChunkContext::default();
     let mut seen_bkgd_hist = false;
+    let mut idats: Vec<(NodeId, String, Span)> = Vec::new();
 
     while offset < file_len {
         let remaining = file_len - offset;
@@ -309,6 +362,9 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                     fields::decorate(&mut b, chunk_node, data_node_id, &ty, data, data_start, &path, &mut ctx, limits, &mut node_count, &mut issues);
                 }
             }
+            if ty == "IDAT" {
+                idats.push((chunk_node, path.clone(), span));
+            }
         } else {
             issues.push(Issue::new(Severity::Error, "png.truncated", format!("{ty} at {offset} declares {length} data byte(s) but only {data_len} present; kept verbatim")).at_target(path.clone()).at_span(span));
         }
@@ -398,6 +454,9 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
         offset += chunk_total;
         chunk_index += 1;
     }
+
+    // zlib/deflate interpretation across the concatenated IDAT stream (F018).
+    crate::png::idat::decorate_zlib(&mut b, bytes, &idats, limits, &mut node_count, &mut issues);
 
     if !saw_iend {
         issues.push(Issue::new(Severity::Warning, "png.missing_iend", "no IEND found (truncated or malformed file)"));
@@ -678,8 +737,7 @@ mod policy_tests {
     use super::*;
     use crate::png::fixture::{chunk, ihdr_data, minimal_png, png_with_unknown_and_trailing, SIGNATURE};
     use rasterweave_core::ops::{Editor, MutationOp};
-    use rasterweave_core::tree::Span;
-    use rasterweave_core::validation::{ValidityMode, ValidationStatus};
+    use rasterweave_core::validation::ValidityMode;
     use std::sync::Arc;
 
     fn editor(bytes: &[u8], mode: ValidityMode) -> Editor {
@@ -693,8 +751,14 @@ mod policy_tests {
     fn preserve_export_fixes_length_and_crc_after_payload_edit() {
         let bytes = minimal_png();
         let mut ed = editor(&bytes, ValidityMode::Preserve);
-        // Insert 3 bytes strictly inside IDAT data (data spans 41..46).
-        ed.apply(&MutationOp::RawInsert { at: 43, bytes: vec![9, 9, 9] }).unwrap();
+        // Adler-32 recalc needs decoded image data (F019); keep it Preserve.
+        ed.policies_mut().set("png.adler32", RecalcPolicy::Preserve);
+        // Insert 3 bytes strictly inside IDAT data (offsets from the tree).
+        let out0 = parse_png(&bytes, &Limits::default());
+        let PathTarget::Node(idat) = out0.tree.resolve_path("png/IDAT[0]").unwrap() else { panic!("IDAT") };
+        let span = out0.tree.node(idat).unwrap().span;
+        let data_len = span.len - 12;
+        ed.apply(&MutationOp::RawInsert { at: span.start + 10, bytes: vec![9, 9, 9] }).unwrap();
         let stale = ed.materialize().unwrap();
         assert_ne!(stale, bytes);
         // Export applies requested fixups to a copy; document untouched.
@@ -702,10 +766,12 @@ mod policy_tests {
         assert_ne!(exported, stale);
         assert_eq!(ed.materialize().unwrap(), stale, "serialize must not mutate the document");
         let out = parse_png(&exported, &Limits::default());
-        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
-        // IDAT length field now declares 8 data bytes.
-        let idat_start = 8 + 25; // signature + IHDR chunk
-        assert_eq!(u32::from_be_bytes(exported[idat_start..idat_start + 4].try_into().unwrap()), 8);
+        // The insertion corrupts the deflate stream on purpose; the fixup
+        // contract here is chunk frames (length + CRC), not decode validity.
+        assert!(!out.issues.iter().any(|i| i.code == "png.crc" || i.code == "png.truncated"), "{:?}", out.issues);
+        // IDAT length field now declares data_len + 3 bytes.
+        let idat_start = span.start as usize;
+        assert_eq!(u32::from_be_bytes(exported[idat_start..idat_start + 4].try_into().unwrap()), (data_len + 3) as u32);
     }
 
     #[test]
@@ -725,18 +791,23 @@ mod policy_tests {
     #[test]
     fn explicit_crc_and_length_written() {
         let bytes = minimal_png();
+        let out0 = parse_png(&bytes, &Limits::default());
+        let PathTarget::Node(idat) = out0.tree.resolve_path("png/IDAT[0]").unwrap() else { panic!("IDAT") };
+        let span = out0.tree.node(idat).unwrap().span;
+        let start = span.start as usize;
+        let end = (span.start + span.len) as usize;
+        let data_len = (span.len - 12) as u32;
         let mut ed = editor(&bytes, ValidityMode::Raw);
         ed.policies_mut().set("png.chunk_crc", RecalcPolicy::Explicit(0xDEAD_BEEF));
         let exported = PngAdapter.serialize(&ed).unwrap();
-        let idat_crc_at = 8 + 25 + 12 + 5 - 4; // IDAT chunk end - 4
-        assert_eq!(&exported[idat_crc_at..idat_crc_at + 4], &[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(&exported[end - 4..end], &[0xDE, 0xAD, 0xBE, 0xEF]);
         // Length untouched (Preserve default in Raw mode).
-        assert_eq!(&exported[8 + 25..8 + 25 + 4], &[0, 0, 0, 5]);
+        assert_eq!(u32::from_be_bytes(exported[start..start + 4].try_into().unwrap()), data_len);
         // Explicit length.
         let mut ed2 = editor(&bytes, ValidityMode::Raw);
         ed2.policies_mut().set("png.chunk_length", RecalcPolicy::Explicit(999));
         let ex2 = PngAdapter.serialize(&ed2).unwrap();
-        assert_eq!(u32::from_be_bytes(ex2[8 + 25..8 + 29].try_into().unwrap()), 999);
+        assert_eq!(u32::from_be_bytes(ex2[start..start + 4].try_into().unwrap()), 999);
         // Out-of-range explicit values are policy errors, never truncation.
         let mut ed3 = editor(&bytes, ValidityMode::Raw);
         ed3.policies_mut().set("png.chunk_crc", RecalcPolicy::Explicit(u64::MAX));
@@ -746,7 +817,8 @@ mod policy_tests {
     #[test]
     fn preserve_noop_on_clean_file_and_truncated_skipped() {
         let bytes = minimal_png();
-        let ed = editor(&bytes, ValidityMode::Preserve);
+        let mut ed = editor(&bytes, ValidityMode::Preserve);
+        ed.policies_mut().set("png.adler32", RecalcPolicy::Preserve); // recalc needs F019
         assert_eq!(PngAdapter.serialize(&ed).unwrap(), bytes);
         // Truncated chunk: malformed node skipped verbatim even in Preserve.
         let cut = &bytes[..8 + 8 + 5];
@@ -760,7 +832,8 @@ mod policy_tests {
         // Corrupt prVt CRC: prVt starts at 8+25, data len 15 → crc at 8+25+8+15.
         let crc_at = 8 + 25 + 8 + 15;
         bytes[crc_at] ^= 0xFF;
-        let ed = editor(&bytes, ValidityMode::Preserve);
+        let mut ed = editor(&bytes, ValidityMode::Preserve);
+        ed.policies_mut().set("png.adler32", RecalcPolicy::Preserve); // recalc needs F019
         let exported = PngAdapter.serialize(&ed).unwrap();
         let out = parse_png(&exported, &Limits::default());
         assert!(!out.issues.iter().any(|i| i.code == "png.crc"), "{:?}", out.issues);

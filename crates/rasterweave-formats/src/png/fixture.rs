@@ -1,7 +1,7 @@
 //! Generated PNG fixtures for tests (TASK 3.10: generated fixtures only).
-//! Structural fixtures: IDAT payloads are opaque bytes here — decode-valid
-//! zlib fixtures arrive with F019. CRCs are always correct unless a test
-//! deliberately corrupts them.
+//! All fixtures are decode-valid (flate2 test-only oracle, D008; F018)
+//! unless a test deliberately corrupts bytes. CRCs are always correct
+//! unless a test deliberately corrupts them.
 
 use rasterweave_core::checksum::crc32;
 
@@ -29,23 +29,23 @@ pub fn ihdr_data(w: u32, h: u32, depth: u8, color: u8, comp: u8, filter: u8, int
     d
 }
 
-/// Minimal structural PNG: signature + IHDR(2x2 RGB8) + IDAT(opaque) + IEND.
+/// Minimal valid PNG: signature + IHDR(2x2 RGB8) + IDAT(zlib) + IEND.
 pub fn minimal_png() -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();
     out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 8, 2, 0, 0, 0)));
-    out.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x01, 0x02, 0x03]));
+    out.extend_from_slice(&chunk(b"IDAT", &zlib_stream(&scanlines_2x2_rgb(), 6)));
     out.extend_from_slice(&chunk(b"IEND", &[]));
     out
 }
 
 /// Palette PNG: IHDR(2x2, depth 4, color 3) + PLTE(3 entries) + tRNS(2
-/// alphas) + IDAT(opaque) + IEND. Structurally valid; IDAT not decode-valid.
+/// alphas) + IDAT(zlib of two 4bpp scanlines) + IEND. Fully valid.
 pub fn palette_png() -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();
     out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 4, 3, 0, 0, 0)));
     out.extend_from_slice(&chunk(b"PLTE", &[10, 20, 30, 40, 50, 60, 70, 80, 90]));
     out.extend_from_slice(&chunk(b"tRNS", &[128, 255]));
-    out.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x01]));
+    out.extend_from_slice(&chunk(b"IDAT", &zlib_stream(&[0, 0x01, 0, 0x20], 6)));
     out.extend_from_slice(&chunk(b"IEND", &[]));
     out
 }
@@ -55,7 +55,7 @@ pub fn png_with_text() -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();
     out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 8, 2, 0, 0, 0)));
     out.extend_from_slice(&chunk(b"tEXt", b"Key\0Value"));
-    out.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x01, 0x02, 0x03]));
+    out.extend_from_slice(&chunk(b"IDAT", &zlib_stream(&scanlines_2x2_rgb(), 6)));
     out.extend_from_slice(&chunk(b"IEND", &[]));
     out
 }
@@ -65,8 +65,44 @@ pub fn png_with_unknown_and_trailing() -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();
     out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(1, 1, 8, 0, 0, 0, 0)));
     out.extend_from_slice(&chunk(b"prVt", b"private payload"));
-    out.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x00]));
+    out.extend_from_slice(&chunk(b"IDAT", &zlib_stream(&[0, 42], 6)));
     out.extend_from_slice(&chunk(b"IEND", &[]));
     out.extend_from_slice(b"TRAILING-JUNK");
     out
+}
+
+/// zlib-compress `data` at `level` (flate2 rust_backend; test-only oracle).
+pub fn zlib_stream(data: &[u8], level: u32) -> Vec<u8> {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    let mut e = ZlibEncoder::new(Vec::new(), Compression::new(level));
+    e.write_all(data).unwrap();
+    e.finish().unwrap()
+}
+
+/// Filtered scanlines of a 2x2 RGB8 image, filter type 0 on every row.
+pub fn scanlines_2x2_rgb() -> Vec<u8> {
+    vec![0, 1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12]
+}
+
+/// Decode-valid 2x2 RGB8 PNG whose IDAT stream is split at `splits`
+/// (byte offsets into the zlib stream; must be strictly increasing,
+/// strictly inside the stream).
+pub fn png_with_stream(stream: &[u8], splits: &[usize]) -> Vec<u8> {
+    let mut out = SIGNATURE.to_vec();
+    out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 8, 2, 0, 0, 0)));
+    let mut bounds: Vec<usize> = vec![0];
+    bounds.extend_from_slice(splits);
+    bounds.push(stream.len());
+    for w in bounds.windows(2) {
+        out.extend_from_slice(&chunk(b"IDAT", &stream[w[0]..w[1]]));
+    }
+    out.extend_from_slice(&chunk(b"IEND", &[]));
+    out
+}
+
+/// Decode-valid single-IDAT 2x2 RGB8 PNG.
+pub fn valid_png() -> Vec<u8> {
+    png_with_stream(&zlib_stream(&scanlines_2x2_rgb(), 6), &[])
 }

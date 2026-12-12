@@ -96,17 +96,17 @@ pub struct DeflateInspection {
 }
 
 /// LSB-first bit reader over a byte slice (deflate bit order).
-struct BitReader<'a> {
+pub(crate) struct BitReader<'a> {
     bytes: &'a [u8],
     /// Absolute bit position.
     pos: u64,
 }
 
 impl<'a> BitReader<'a> {
-    fn new(bytes: &'a [u8], start_bit: u64) -> Self {
+    pub(crate) fn new(bytes: &'a [u8], start_bit: u64) -> Self {
         Self { bytes, pos: start_bit }
     }
-    fn bits(&mut self, n: u8) -> Option<u32> {
+    pub(crate) fn bits(&mut self, n: u8) -> Option<u32> {
         let mut out = 0u32;
         for i in 0..n {
             let p = self.pos.checked_add(u64::from(i))?;
@@ -117,17 +117,25 @@ impl<'a> BitReader<'a> {
         self.pos += u64::from(n);
         Some(out)
     }
-    fn align_byte(&mut self) {
+    pub(crate) fn align_byte(&mut self) {
         self.pos = (self.pos + 7) & !7;
     }
-    fn byte_pos(&self) -> u64 {
+    pub(crate) fn byte_pos(&self) -> u64 {
         self.pos / 8
+    }
+    pub(crate) fn seek_byte(&mut self, byte: u64) {
+        self.pos = byte.saturating_mul(8);
     }
 }
 
+/// Base lengths for length codes 257–285 (RFC 1951 §3.2.5).
+pub(crate) const LEN_BASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+/// Base distances for distance codes 0–29.
+pub(crate) const DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+
 /// Canonical Huffman decoder (RFC 1951 §3.2.2; counts/symbols layout as in
 /// zlib's reference "puff" decoder).
-struct Huff {
+pub(crate) struct Huff {
     counts: [u16; 16],
     symbols: Vec<u16>,
 }
@@ -136,7 +144,7 @@ impl Huff {
     /// Build from per-symbol code lengths. `None` on oversubscribed or
     /// incomplete code sets (incomplete single-code sets are allowed by
     /// RFC 1951 for the distance tree; `allow_incomplete` permits that).
-    fn new(lengths: &[u8], allow_incomplete: bool) -> Option<Self> {
+    pub(crate) fn new(lengths: &[u8], allow_incomplete: bool) -> Option<Self> {
         let mut counts = [0u16; 16];
         for &l in lengths {
             counts[l as usize] += 1;
@@ -168,12 +176,12 @@ impl Huff {
         Some(Self { counts, symbols })
     }
 
-    fn decode(&self, br: &mut BitReader) -> Option<u16> {
+    pub(crate) fn decode(&self, br: &mut BitReader) -> Option<u16> {
         let mut code: i32 = 0;
         let mut first: i32 = 0;
         let mut index: i32 = 0;
         for len in 1..=15 {
-            code |= i32::from(br.bits(1)?);
+            code |= br.bits(1)? as i32; // single bit: 0 or 1
             let count = i32::from(self.counts[len]);
             if code - first < count {
                 return self.symbols.get((index + (code - first)) as usize).copied();
@@ -188,13 +196,13 @@ impl Huff {
 }
 
 /// Extra bits for length codes 257–285 (RFC 1951 §3.2.5).
-const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+pub(crate) const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
 /// Extra bits for distance codes 0–29.
-const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+pub(crate) const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 /// Code-length alphabet permutation (RFC 1951 §3.2.7).
 const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
-fn fixed_trees() -> (Huff, Huff) {
+pub(crate) fn fixed_trees() -> (Huff, Huff) {
     let mut lit = [0u8; 288];
     for (i, l) in lit.iter_mut().enumerate() {
         *l = match i {
@@ -243,6 +251,96 @@ fn skip_symbols(br: &mut BitReader, lit: &Huff, dist: &Huff, issues: &mut Vec<Is
             }
         }
     }
+}
+
+/// Read a dynamic block's code-length header and build both Huffman trees
+/// (RFC 1951 §3.2.7). Shared by the inspector and the tolerant decoder.
+/// Returns `(lit_tree, dist_tree, HLIT, HDIST, HCLEN)`; `None` + issue on
+/// malformed/truncated headers.
+pub(crate) fn read_dynamic_trees(br: &mut BitReader, issues: &mut Vec<Issue>) -> Option<(Huff, Huff, u16, u16, u16)> {
+    let (Some(hlit), Some(hdist), Some(hclen)) = (br.bits(5), br.bits(5), br.bits(4)) else {
+        issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "dynamic block header truncated"));
+        return None;
+    };
+    let (hlit, hdist, hclen) = (hlit as u16 + 257, hdist as u16 + 1, hclen as u16 + 4);
+    let mut cl_lengths = [0u8; 19];
+    for i in 0..hclen as usize {
+        let Some(v) = br.bits(3) else {
+            issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "code-length table truncated"));
+            return None;
+        };
+        cl_lengths[CL_ORDER[i]] = v as u8;
+    }
+    let Some(cl_tree) = Huff::new(&cl_lengths, false) else {
+        issues.push(Issue::new(Severity::Error, "png.deflate_tree", "oversubscribed code-length tree"));
+        return None;
+    };
+    let total = hlit as usize + hdist as usize;
+    let mut lengths = vec![0u8; total];
+    let mut i = 0;
+    while i < total {
+        let Some(sym) = cl_tree.decode(br) else {
+            issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "code-length stream ended mid-symbol"));
+            return None;
+        };
+        match sym {
+            0..=15 => {
+                lengths[i] = sym as u8;
+                i += 1;
+            }
+            16 => {
+                if i == 0 {
+                    issues.push(Issue::new(Severity::Error, "png.deflate_tree", "repeat code 16 with no previous length"));
+                    return None;
+                }
+                let Some(extra) = br.bits(2) else {
+                    issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "repeat-16 extra bits truncated"));
+                    return None;
+                };
+                let prev = lengths[i - 1];
+                for _ in 0..extra + 3 {
+                    if i >= total {
+                        issues.push(Issue::new(Severity::Error, "png.deflate_tree", "code-length repeat overruns table"));
+                        return None;
+                    }
+                    lengths[i] = prev;
+                    i += 1;
+                }
+            }
+            17 | 18 => {
+                let (nbits, base) = if sym == 17 { (3u8, 3u32) } else { (7, 11) };
+                let Some(extra) = br.bits(nbits) else {
+                    issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "zero-run extra bits truncated"));
+                    return None;
+                };
+                for _ in 0..extra + base {
+                    if i >= total {
+                        issues.push(Issue::new(Severity::Error, "png.deflate_tree", "code-length zero-run overruns table"));
+                        return None;
+                    }
+                    lengths[i] = 0;
+                    i += 1;
+                }
+            }
+            _ => {
+                issues.push(Issue::new(Severity::Error, "png.deflate_tree", format!("invalid code-length symbol {sym}")));
+                return None;
+            }
+        }
+    }
+    if lengths[256] == 0 {
+        issues.push(Issue::new(Severity::Error, "png.deflate_tree", "dynamic tree lacks end-of-block code"));
+        return None;
+    }
+    let Some(lit) = Huff::new(&lengths[..hlit as usize], false) else {
+        issues.push(Issue::new(Severity::Error, "png.deflate_tree", "oversubscribed/incomplete literal/length tree"));
+        return None;
+    };
+    let Some(dist) = Huff::new(&lengths[hlit as usize..], true) else {
+        issues.push(Issue::new(Severity::Error, "png.deflate_tree", "oversubscribed distance tree"));
+        return None;
+    };
+    Some((lit, dist, hlit, hdist, hclen))
 }
 
 /// Walk the deflate blocks of a full zlib stream (header included).
@@ -297,86 +395,7 @@ pub fn inspect_deflate(stream: &[u8], max_blocks: u64) -> DeflateInspection {
                 BlockKind::Fixed
             }
             2 => {
-                let (Some(hlit), Some(hdist), Some(hclen)) = (br.bits(5), br.bits(5), br.bits(4)) else {
-                    out.issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "dynamic block header truncated"));
-                    return out;
-                };
-                let (hlit, hdist, hclen) = (hlit as u16 + 257, hdist as u16 + 1, hclen as u16 + 4);
-                let mut cl_lengths = [0u8; 19];
-                for i in 0..hclen as usize {
-                    let Some(v) = br.bits(3) else {
-                        out.issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "code-length table truncated"));
-                        return out;
-                    };
-                    cl_lengths[CL_ORDER[i]] = v as u8;
-                }
-                let Some(cl_tree) = Huff::new(&cl_lengths, false) else {
-                    out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "oversubscribed code-length tree"));
-                    return out;
-                };
-                let total = hlit as usize + hdist as usize;
-                let mut lengths = vec![0u8; total];
-                let mut i = 0;
-                while i < total {
-                    let Some(sym) = cl_tree.decode(&mut br) else {
-                        out.issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "code-length stream ended mid-symbol"));
-                        return out;
-                    };
-                    match sym {
-                        0..=15 => {
-                            lengths[i] = sym as u8;
-                            i += 1;
-                        }
-                        16 => {
-                            if i == 0 {
-                                out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "repeat code 16 with no previous length"));
-                                return out;
-                            }
-                            let Some(extra) = br.bits(2) else {
-                                out.issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "repeat-16 extra bits truncated"));
-                                return out;
-                            };
-                            let prev = lengths[i - 1];
-                            for _ in 0..extra + 3 {
-                                if i >= total {
-                                    out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "code-length repeat overruns table"));
-                                    return out;
-                                }
-                                lengths[i] = prev;
-                                i += 1;
-                            }
-                        }
-                        17 | 18 => {
-                            let (nbits, base) = if sym == 17 { (3u8, 3u32) } else { (7, 11) };
-                            let Some(extra) = br.bits(nbits) else {
-                                out.issues.push(Issue::new(Severity::Error, "png.deflate_truncated", "zero-run extra bits truncated"));
-                                return out;
-                            };
-                            for _ in 0..extra + base {
-                                if i >= total {
-                                    out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "code-length zero-run overruns table"));
-                                    return out;
-                                }
-                                lengths[i] = 0;
-                                i += 1;
-                            }
-                        }
-                        _ => {
-                            out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", format!("invalid code-length symbol {sym}")));
-                            return out;
-                        }
-                    }
-                }
-                if lengths[256] == 0 {
-                    out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "dynamic tree lacks end-of-block code"));
-                    return out;
-                }
-                let Some(lit) = Huff::new(&lengths[..hlit as usize], false) else {
-                    out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "oversubscribed/incomplete literal/length tree"));
-                    return out;
-                };
-                let Some(dist) = Huff::new(&lengths[hlit as usize..], true) else {
-                    out.issues.push(Issue::new(Severity::Error, "png.deflate_tree", "oversubscribed distance tree"));
+                let Some((lit, dist, hlit, hdist, hclen)) = read_dynamic_trees(&mut br, &mut out.issues) else {
                     return out;
                 };
                 if !skip_symbols(&mut br, &lit, &dist, &mut out.issues) {
@@ -399,6 +418,10 @@ pub fn inspect_deflate(stream: &[u8], max_blocks: u64) -> DeflateInspection {
     let at = br.byte_pos() + 2; // stream coords
     if let Some(b) = stream.get(at as usize..at as usize + 4) {
         out.adler = Some((at, u32::from_be_bytes([b[0], b[1], b[2], b[3]])));
+        let end = at + 4; // get() succeeded: end <= stream.len()
+        if (end as usize) < stream.len() {
+            out.issues.push(Issue::new(Severity::Warning, "png.zlib_trailing", format!("{} byte(s) after the zlib trailer in the IDAT stream", stream.len() as u64 - end)));
+        }
     } else {
         out.issues.push(Issue::new(Severity::Error, "png.adler_truncated", "zlib stream missing Adler-32 trailer"));
     }
@@ -492,7 +515,7 @@ mod tests {
         let stream = zlib(&big, 9);
         let out = inspect_deflate(&stream, 1000);
         assert!(out.issues.is_empty(), "{:?}", out.issues);
-        assert!(out.blocks.iter().any(|b| matches!(b.kind, BlockKind::Dynamic { hlit, hdist, .. } if *hlit >= 257 && *hdist >= 1)));
+        assert!(out.blocks.iter().any(|b| matches!(b.kind, BlockKind::Dynamic { hlit, hdist, .. } if hlit >= 257 && hdist >= 1)));
         assert_eq!(out.adler.unwrap().1, adler32(&big));
         // Blocks tile the stream: end of last block aligns before adler.
         let last = out.blocks.last().unwrap();

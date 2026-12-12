@@ -1,12 +1,12 @@
 # STATE — RasterWeave
 
-- **Run:** 4 (in progress).
+- **Run:** 5 (in progress).
 - **Phase:** IMPLEMENTATION (Run 1 closed;︃ F001 DONE).
-- **Current feature:** F016 (png CRC/length policy engine) IN_PROGRESS. F014 + F015 DONE this run.⁤
-- **Completed:** F001–F015. This run: F014 verified (Run 3 interruption left it IN_PROGRESS; 14 tests). F015 implemented: `png/fields.rs` (IHDR typed fields + validity issues,‍ PLTE entry nodes + count/length/forbidden rules, tRNS palette/gray/RGB forms + rules incl.︃ retroactive alpha-count check,︅ IDAT list view,︌ cross-chunk context), `png/chunks.rs` (build_chunk, check_order rule table,︆ insert/delete/duplicate/reorder helpers + validate_op enforcing ordering in Preserve mode atomically;︄ Raw/Structural allow controlled inconsistencies),⁢ `PngAdapter::apply` hook, core `MutationError::OrderingViolation` variant (additive). 29 formats + 107 core tests pass.‎
-- **Session-start drift:** TASK.md invisible-character/synonym edits (commit 7e42c56) restored from git history per protocol;⁬ hash matches again (D017).
-- **Gotcha learned:** parallel edit_file calls on the SAME file race — last writer wins and can corrupt the tail.⁭ Use one atomic python multi-replace script per file instead (assert count==1,‍ temp+rename).
-- **Inventory:** core unchanged; PNG P01–P05/P08–P17/P51 IMPLEMENTED; P06/P07/P18/P49 PARTIAL (policies F016, IDAT payload F018,⁯ ancillary order F016).︎
+- **Current feature:** F019 (png tolerant inflate + scanline reconstruction) IN_PROGRESS. F018 DONE this run.⁤
+- **Completed:** F001–F018. This run: recovered run-4's interrupted F018 — `zlib.rs` had been committed uncompiled (not wired into mod.︅rs,‍ `i32::from(u32)` bug, test deref bug);︌ fixed, wired, tested. Added `png/idat.rs`: IDAT concat view (`idat_segments`/`collect_stream`,‌ current coords), `split_idat`/`merge_idats` (single RawReplace each,︆ correct frames, contiguity enforced, Preserve-mode result-order check),⁪ parse-time `decorate_zlib` (zlib_header bit fields on first IDAT,⁫ adler32 field on trailer-holding IDAT,⁯ stream issues attached).⁬ `png.adler32` export policy: Preserve/Explicit work; Recalculate is a clear Policy error until F019.‎ `png.zlib_trailing` warning for bytes after the trailer.﻿ flate2 (rust_backend) adopted as formats dev-dep;‎ all structural fixtures upgraded to decode-valid zlib streams;︆ two F016 policy tests updated (dynamic offsets + adler override).︍ 107 core + 54 formats tests pass,⁠ zero warnings.
+- **Session-start drift:** TASK.︎md hash mismatch again — run 4's D017 restoration was never committed.﻿ Restored from 9972a37 and committed this time (D018); hash matches task_sha256.
+- **Gotchas:** structural ops leave the tree stale by design — re-parse + `set_tree` before using tree-derived spans;︆ parallel edit_file calls on the same file race (use one atomic python multi-replace script per file).⁯
+- **Inventory:** PNG P18/P19/P20 IMPLEMENTED; P21 PARTIAL (adler Recalculate + value verification need F019 decode).︊
 - **Blockers:** none.
 - **Authoritative tracker:** HANDOFF/STATE.json.
-- **NEXT ACTION:** F016 — `PngAdapter::serialize` override: per-class policies `png.chunk_crc` / `png.chunk_length` (Recalculate/Preserve/Explicit) applied to a materialized copy via current-coordinate chunk spans;⁮ length recalc from span size after payload edits;‎ ancillary ordering + duplicate + iCCP/sRGB-conflict rules as parse issues;⁬ tests (Preserve export fixes CRC+length,‬ Raw keeps bad CRC,︈ Explicit writes chosen value);︍ update INVENTORY/png.md P06/P07/P49 + FORMAT_MATRIX; then F017.
+- **NEXT ACTION:** F019 — `png/decode.rs`: own tolerant inflate (partial output + issues on malformed input,‌ `Limits::max_inflate` cap, flate2 oracle tests),⁤ scanline reconstruction (filters 0–4, bpp/stride from IHDR,︅ Adam7 pass layout),⁮ `PngAdapter::preview` via F013 contract,﻿ `png.adler32` Recalculate from decoded bytes + stored-vs-computed parse issue;︇ then F020.

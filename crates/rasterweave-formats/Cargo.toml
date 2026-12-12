@@ -9,6 +9,15 @@ license.workspace = true
 [dependencies]
 rasterweave-core.workspace = true
 # Oracle decoders and compression helpers are adopted per adapter feature (D003/D009).
+png = { workspace = true, optional = true }
+
+[features]
+# Differential oracle for valid PNGs (D003); never gates editing.
+oracle-png = ["dep:png"]
+
+[dev-dependencies]
+# Valid-stream fixtures + oracle comparisons (D008); tolerant decode is our own code.
+flate2.workspace = true
 
 [lints]
 workspace = true
