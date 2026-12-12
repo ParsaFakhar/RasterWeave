@@ -1,8 +1,8 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
-Code: `png/{parse,fields,chunks,ancillary,zlib,idat,decode,pixels,filters,apng}.rs` (F014–F022 done); F023 remaining.
-Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉︉ zlib RFC 1950,⁡⁡⁡⁡ deflate RFC 1951.︎︎︎︎
-Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎
+Code: `png/{parse,fields,chunks,ancillary,zlib,idat,decode,pixels,filters,apng,export}.rs` (F014–F023 done).
+Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉︉︉ zlib RFC 1950,⁡⁡⁡⁡⁡ deflate RFC 1951.︎︎︎︎︎
+Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
@@ -63,3 +63,4 @@ Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTE
 | P55 | G | pCAL (registered) | calibration name/zero/max/equation/count/unit fields; params payload; discovered F017 | I R S | IMPLEMENTED |
 | P56 | R | dSIG (registered) | digital signature payload opaque verbatim; discovered F017 | I R | IMPLEMENTED |
 | P57 | B | fRAc (registered) | fractal payload opaque verbatim; discovered F017 | I R | IMPLEMENTED |
+| P58 | B/X | Export/reopen + session sidecar | `png::export::export`: policy serialize (Preserve recalcs CRC/length/Adler; Structural/Raw preserve) + fresh parse + SessionFile capture with `bytes_match_session` flag; combined smoke = insert/delete/reorder + tEXt/gAMA/IHDR edits + IDAT raw replace + pixel edit; session JSON round-trip + replay hash verify incl. forced path; oracle-png differential (geometry+samples). Pixel edits must run while the logical doc is decode-consistent (length-changing metadata edits last) | I R S N D U O X | IMPLEMENTED |

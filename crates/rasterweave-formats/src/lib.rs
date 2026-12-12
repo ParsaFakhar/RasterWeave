@@ -1,7 +1,9 @@
-//! RasterWeave format adapters (skeleton — Run 1 architecture phase, no functionality yet).
+//! RasterWeave format adapters: lossless structural parsers, field schemas,
+//! tolerant decoders (HANDOFF/ARCHITECTURE.md §2, §4, §7).
 //!
-//! One module per format, each with parse/fields/decode (HANDOFF/ARCHITECTURE.md §2, §4, §7):
-//! Tier 1: `png` (F014–F023), `bmp` (F024–F026), `gif` (F027–F030), `jpeg` (F031–F037).
+//! One module per format, each with parse/fields/decode:
+//! Tier 1: `png` (F014–F023 done), `bmp` (F024–F026), `gif` (F027–F030),
+//!         `jpeg` (F031–F037).
 //! Tier 2: `webp` (F042–F047), `tiff` (F048–F051), `exif` (F052), `icc` (F053),
 //!         `xmp`/`iptc` (F054), `ico` (F055–F056).
 //! Tier 3: `isobmff` heif/avif (F063–F066), `jxl` (F067–F069), `jp2` (F070–F072),
@@ -14,8 +16,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bmp;
 pub mod png;
 pub mod registry;
 
+pub use bmp::BmpAdapter;
 pub use png::PngAdapter;
 pub use registry::default_registry;

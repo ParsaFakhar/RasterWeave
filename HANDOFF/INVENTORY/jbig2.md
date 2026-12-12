@@ -1,8 +1,8 @@
 # INVENTORY — JBIG2
 
 Planned code: `crates/rasterweave-formats/src/jbig2/{parse,fields}.rs` (F073–F074).
-Spec: ITU-T T.88 / ISO 14492 (S21). Standalone files and PDF-embedded streams.︄︄︄︄
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎
+Spec: ITU-T T.88 / ISO 14492 (S21). Standalone files and PDF-embedded streams.︄︄︄︄︄
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

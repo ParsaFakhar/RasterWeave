@@ -1,8 +1,8 @@
 {
-  "run": 6,
+  "run": 7,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F023",
-  "next_action": "F023: png: export/reopen + mutation smoke. Build combined sessions on generated fixtures: structural chunk insert/delete/reorder + metadata field edits (tEXt/gAMA/IHDR) + IDAT raw payload replace + pixel edit via pixels::edit_pixels; export with PngAdapter.serialize under Preserve/Structural policies (CRC+length recalc), reopen with parse_png and verify tree/issues; when the oracle-png feature is enabled, decode the export with the png crate and verify dimensions/pixels. Add a session save/replay check (F008/F009): save the op log, replay on the pristine original with original-hash verification, compare resulting bytes to the export. Then F024 (BMP parser).",
+  "current_feature": "F024",
+  "next_action": "F024: bmp parser round-trip. New crates/rasterweave-formats/src/bmp/ module: BITMAPFILEHEADER (bfType 'BM', bfSize, bfReserved, bfOffBits), DIB header size dispatch (12 CORE, 16 OS22X, 40 INFO, 52/56 V2/V3, 108 V4, 124 V5, 16/64 OS22X variants), bitfields masks (BI_BITFIELDS 16/32bpp), palette (RGBQUAD / RGBTRIPLE for CORE), pixel-array offset gaps and trailing data verbatim, negative-height top-down flag, compression enum names; total parse with issues (bad bfType, bfOffBits mismatch, declared-vs-actual sizes), unknown DIB sizes preserved verbatim; BmpAdapter registered in formats::registry with sniff; serialize(parse(b))==b fixture round-trip tests incl. malformed/truncated. Read HANDOFF/INVENTORY/bmp.md first; generated fixtures only.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -275,8 +275,8 @@
     {
       "id": "F023",
       "name": "png: export/reopen + mutation smoke",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 23,
       "tier": 1,
       "depends_on": [
@@ -288,7 +288,7 @@
     {
       "id": "F024",
       "name": "bmp: parser round-trip (all DIB variants)",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 24,
       "tier": 1,

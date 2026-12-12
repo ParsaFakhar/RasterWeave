@@ -7,6 +7,7 @@
 
 use rasterweave_core::adapter::AdapterRegistry;
 
+use crate::bmp::BmpAdapter;
 use crate::png::PngAdapter;
 
 /// The default registry with all implemented adapters, in registration
@@ -15,6 +16,8 @@ pub fn default_registry() -> AdapterRegistry {
     let mut registry = AdapterRegistry::new();
     // F014: PNG. Registration is infallible for unique constant ids.
     registry.register(Box::new(PngAdapter)).expect("unique png@1 id");
+    // F024: BMP/DIB.
+    registry.register(Box::new(BmpAdapter)).expect("unique bmp@1 id");
     registry
 }
 
@@ -25,11 +28,22 @@ mod tests {
     #[test]
     fn default_registry_detects_png() {
         let r = default_registry();
-        assert_eq!(r.ids(), vec!["png@1".to_string()]);
+        assert_eq!(r.ids(), vec!["png@1".to_string(), "bmp@1".to_string()]);
         let d = r.detect(b"\x89PNG\r\n\x1a\n");
         assert_eq!(d.chosen.as_deref(), Some("png@1"));
         // Unknown input: no match, raw editing unaffected.
         let d2 = r.detect(b"definitely not png");
         assert!(d2.chosen.is_none());
+    }
+
+    #[test]
+    fn default_registry_detects_bmp() {
+        let r = default_registry();
+        // Minimal BM + INFO header head (size 40 at offset 14).
+        let mut head = b"BM".to_vec();
+        head.extend_from_slice(&[0; 12]);
+        head.extend_from_slice(&40u32.to_le_bytes());
+        let d = r.detect(&head);
+        assert_eq!(d.chosen.as_deref(), Some("bmp@1"));
     }
 }
