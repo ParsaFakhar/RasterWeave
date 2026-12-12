@@ -7,7 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-# Adopted per feature (see HANDOFF/ARCHITECTURE.md §10); skeleton has none.
+# Adopted per feature (see HANDOFF/ARCHITECTURE.md §10).
+thiserror = { workspace = true, features = ["std"] } # F002: typed error values
+serde = { workspace = true } # F003: tree/field JSON inspection + session types (F008)
+serde_json = { workspace = true } # F008: session JSON (D007)
+sha2 = { workspace = true } # F008: SHA-256 content identity (C19)
 
 [lints]
 workspace = true

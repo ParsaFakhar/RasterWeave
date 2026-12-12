@@ -1,8 +1,8 @@
 {
-  "run": 1,
+  "run": 2,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F002",
-  "next_action": "F002: implement rasterweave-core document model in crates/rasterweave-core/src/document.rs \u2014 immutable original Arc<[u8]>, append-only add buffer, Piece/piece-table materialization, checked u64 addressing with usize::try_from, original<->current OffsetMap; add targeted tests (materialize round-trip, insert/delete/replace piece math); cargo check + cargo test -p rasterweave-core; update INVENTORY/core.md C03-C17 statuses; then continue to F003.",
+  "current_feature": "F009",
+  "next_action": "F009: add to session.rs — replay(session, original, force) with sha256 verification (HashMismatch unless forced, explicit warnings), rebuild_from_log, modified-hash comparison; compare_sessions (op-list divergence + byte diff); tests (replay reproduces bytes, wrong-original error/force, tampered ops, compare); update INVENTORY/core.md C42/C43; then F010 seeded variation generator (ChaCha8).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -18,8 +18,8 @@
     {
       "id": "F002",
       "name": "core: original buffer + piece-table document model",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 2,
       "tier": 1,
       "depends_on": [
@@ -30,8 +30,8 @@
     {
       "id": "F003",
       "name": "core: span tree, nodes, fields, offset mapping",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 3,
       "tier": 1,
       "depends_on": [
@@ -42,8 +42,8 @@
     {
       "id": "F004",
       "name": "core: validation framework and validity modes",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 4,
       "tier": 1,
       "depends_on": [
@@ -54,8 +54,8 @@
     {
       "id": "F005",
       "name": "core: edit log, transactions, undo/redo",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 5,
       "tier": 1,
       "depends_on": [
@@ -66,8 +66,8 @@
     {
       "id": "F006",
       "name": "core: mutation operation API",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 6,
       "tier": 1,
       "depends_on": [
@@ -79,8 +79,8 @@
     {
       "id": "F007",
       "name": "core: byte and structure diff engine",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 7,
       "tier": 1,
       "depends_on": [
@@ -92,8 +92,8 @@
     {
       "id": "F008",
       "name": "core: session schema v1, save/load",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 8,
       "tier": 1,
       "depends_on": [
@@ -104,7 +104,7 @@
     {
       "id": "F009",
       "name": "core: session replay and compare",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 9,
       "tier": 1,
