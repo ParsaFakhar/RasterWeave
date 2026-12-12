@@ -1,8 +1,8 @@
 {
-  "run": 3,
+  "run": 4,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F014",
-  "next_action": "F014: create crates/rasterweave-formats/src/png.rs \u2014 PngAdapter (id png@1): sniff 89 50 4E 47 0D 0A 1A 0A; total chunk walk (length/type/data/CRC spans as fields+nodes, ordering, unknown/private/ancillary verbatim, IEND, trailing bytes as Trailing node, truncated chunks as Malformed+issues, limits enforced); serialize default materialize; register in formats::registry::default_registry; generated-fixture round-trip smoke test (serialize(parse(bytes))==bytes); update INVENTORY/png.md + FORMAT_MATRIX.md; then F015 (critical chunk field editing + chunk ops).",
+  "current_feature": "F018",
+  "next_action": "F018: png/zlib.rs + IDAT ops — zlib CMF/FLG header fields on first IDAT (CM/CINFO/FCHECK/FDICT/FLEVEL bits, check-bit issues), Adler-32 field on last IDAT + png.adler32 policy (Preserve/Explicit now; Recalculate needs decode, clear Policy error until F019), deflate block inspection API (bit reader, stored LEN/NLEN, fixed/dynamic canonical-Huffman walk to EOB, dynamic HLIT/HDIST/HCLEN), IDAT stream concat view + split_idat/merge_idats ops, raw payload replace/truncate/extend tests; adopt flate2 (rust_backend) for valid-stream fixtures; update INVENTORY/png.md P18–P21 + FORMAT_MATRIX compressed access; then F019 (tolerant inflate + scanline reconstruction).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -165,8 +165,8 @@
     {
       "id": "F014",
       "name": "png: lossless chunk parser + serializer round-trip",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 14,
       "tier": 1,
       "depends_on": [
@@ -177,8 +177,8 @@
     {
       "id": "F015",
       "name": "png: critical chunk field editing + chunk operations",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 15,
       "tier": 1,
       "depends_on": [
@@ -189,8 +189,8 @@
     {
       "id": "F016",
       "name": "png: CRC and length policy engine",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 16,
       "tier": 1,
       "depends_on": [
@@ -202,8 +202,8 @@
     {
       "id": "F017",
       "name": "png: ancillary chunk editing",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 17,
       "tier": 1,
       "depends_on": [
@@ -214,7 +214,7 @@
     {
       "id": "F018",
       "name": "png: IDAT/zlib payload access",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 18,
       "tier": 1,

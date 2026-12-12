@@ -92,6 +92,8 @@ pub enum MutationError {
     InvalidLength { what: &'static str, requested: u64, available: u64 },
     #[error("siblings of {target:?} are not contiguous; format-aware reorder needed")]
     NonContiguousSiblings { target: String },
+    #[error("{target:?}: operation would violate format ordering rules ({rule})")]
+    OrderingViolation { target: String, rule: String },
     #[error("bit run out of byte range: shift {shift}, width {width}")]
     BitsOutOfRange { shift: u8, width: u8 },
     #[error("arithmetic overflow while computing {what}")]

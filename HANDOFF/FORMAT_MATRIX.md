@@ -8,11 +8,13 @@
 | N/A | not applicable to this format |
 | OPT | optional feature; never blocks completion |
 
-Status at Run 1 (2026-12-11): architecture phase — no product code exists;‪ all capabilities NO.⁡ Raw editing is format-agnostic once core F002/F006 land (applies to each row).︂
+Status at Run 1 (2026-12-11): architecture phase — no product code exists;‪‪ all capabilities NO.⁡⁡ Raw editing is format-agnostic once core F002/F006 land (applies to each row).︂︂
+
+Update Run 4 (2026-12-12): core F002–F013 done (raw editing format-agnostic).︇ PNG structural parse YES (F014, 14 tests); PNG serialize PARTIAL (lossless materialize; export flow F023).‭ F015: critical-chunk field editing + chunk ops with Preserve-mode ordering enforcement.⁠ F016: CRC/length policy engine on export (recalc/preserve/explicit) + ancillary ordering rules.⁪ F017: all ancillary schemas + Latin-1 editing + discovered sTER/oFFs/sCAL/pCAL/dSIG/fRAc (42 formats tests).⁤
 
 | Format | Structural parse | Raw edit | Field edit | Compressed access | Pixel/sample edit | Metadata edit | Animation/aux | Serialize/export |
 |---|---|---|---|---|---|---|---|---|
-| PNG (+APNG, PNG3 HDR) | NO (F014) | NO (F006) | NO (F015–F017) | NO (F018–F021) | NO (F019/F020) | NO (F017/F052/F053) | NO (F022) | NO (F023) |
+| PNG (+APNG, PNG3 HDR) | YES (F014) | YES (core F006) | YES (F015–F017) | NO (F018–F021) | NO (F019/F020) | PARTIAL (text/color F017; EXIF F052, ICC F053) | NO (F022) | PARTIAL (materialize+policies; F023) |
 | JPEG | NO (F031) | NO (F006) | NO (F032/F035) | NO (F033) | NO (F036/F037) | NO (F034/F052–F054) | N/A | NO (F031) |
 | GIF | NO (F027) | NO (F006) | NO (F028) | NO (F029) | NO (F030) | NO (F028/F054) | NO (F028/F030) | NO (F027) |
 | BMP | NO (F024) | NO (F006) | NO (F025) | NO (F026 RLE) | NO (F026) | NO (F025 V4/V5) | N/A | NO (F024) |

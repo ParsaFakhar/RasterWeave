@@ -9,11 +9,14 @@
 
 use std::collections::BTreeMap;
 
-use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, Sniff};
-use rasterweave_core::checksum::Crc32;
+use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, SerializeError, Sniff};
+use rasterweave_core::checksum::{crc32, Crc32};
 use rasterweave_core::limits::{to_usize, LimitError, Limits};
-use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeKind, Span, TreeBuilder};
-use rasterweave_core::validation::{Issue, Severity};
+use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeKind, PathTarget, Span, TreeBuilder};
+use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
+use rasterweave_core::validation::{Issue, RecalcPolicy, Severity};
+
+use crate::png::fields::{self, ChunkContext};
 
 /// The 8-byte PNG signature (W3C PNG §5.2).
 pub const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
@@ -23,7 +26,7 @@ pub const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x
 const KNOWN_TYPES: &[&str] = &[
     "IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "pHYs",
     "tIME", "tEXt", "zTXt", "iTXt", "bKGD", "hIST", "sPLT", "eXIf", "cICP", "mDCV", "cLLI",
-    "acTL", "fcTL", "fdAT",
+    "acTL", "fcTL", "fdAT", "sTER", "oFFs", "sCAL", "pCAL", "dSIG", "fRAc",
 ];
 
 /// The PNG format adapter (`png@1`).
@@ -55,7 +58,105 @@ impl FormatAdapter for PngAdapter {
         parse_png(bytes, limits)
     }
 
-    // serialize: default materialization (policy fixups arrive with F016).
+    fn apply(
+        &self,
+        editor: &mut Editor,
+        op: &MutationOp,
+    ) -> Result<Option<OpOutcome>, MutationError> {
+        // Latin-1 text fields (F017): encode chars ≤ U+00FF as single bytes;
+        // the generic Text write-back would emit UTF-8 instead.
+        if let MutationOp::SetField { target, value: FieldValue::Text(s) } = op {
+            let latin1_span = editor.tree().and_then(|tree| {
+                let PathTarget::Field(nid, fi) = tree.resolve_path(target)? else { return None };
+                let node = tree.node(nid)?;
+                let field = node.fields.get(fi)?;
+                let is_latin1 = matches!(
+                    (node.label.as_str(), field.name.as_str()),
+                    ("tEXt", "keyword" | "text")
+                        | ("zTXt", "keyword")
+                        | ("iTXt", "keyword" | "language_tag")
+                        | ("iCCP", "profile_name")
+                        | ("sPLT", "palette_name")
+                        | ("pCAL", "calibration_name" | "unit_name")
+                        | ("sCAL", "pixel_width" | "pixel_height")
+                );
+                is_latin1.then(|| field.span)
+            });
+            if let Some(span) = latin1_span {
+                let mut bytes = Vec::with_capacity(s.len());
+                for c in s.chars() {
+                    let cp = u32::from(c);
+                    if cp > 0xFF {
+                        return Err(MutationError::UnsupportedValue {
+                            target: target.clone(),
+                            what: "Latin-1 field cannot hold characters above U+00FF",
+                        });
+                    }
+                    bytes.push(cp as u8);
+                }
+                return Ok(Some(editor.apply(&MutationOp::RawReplace { range: span, bytes })?));
+            }
+        }
+        // Enforce PNG ordering rules on adapter-dispatched structural ops in
+        // Preserve mode (F015); the generic engine performs the mutation.
+        crate::png::chunks::validate_op(editor, op)?;
+        Ok(None)
+    }
+
+    /// Export with *requested* CRC/length policy fixups (F016; TASK 3.5).
+    ///
+    /// Policies: `png.chunk_crc` and `png.chunk_length`, each
+    /// `Recalculate` / `Preserve` / `Explicit(v)` (mode defaults: Preserve
+    /// mode recalculates, Structural/Raw preserve). Fixups are applied to a
+    /// materialized *copy* — the document and its history are never touched,
+    /// and nothing is repaired silently. Malformed/trailing/collapsed nodes
+    /// are skipped verbatim; unknown chunks are covered (they carry CRCs
+    /// too). Without a tree there is nothing to locate: pure materialization.
+    fn serialize(&self, editor: &Editor) -> Result<Vec<u8>, SerializeError> {
+        let mut bytes = editor.materialize()?;
+        let Some(tree) = editor.tree() else { return Ok(bytes) };
+        let crc_policy = editor.policies().get("png.chunk_crc");
+        let len_policy = editor.policies().get("png.chunk_length");
+        if matches!(crc_policy, RecalcPolicy::Preserve) && matches!(len_policy, RecalcPolicy::Preserve) {
+            return Ok(bytes);
+        }
+        let write_u32 = |bytes: &mut Vec<u8>, at: usize, v: u64, what: &str| -> Result<(), SerializeError> {
+            let v = u32::try_from(v).map_err(|_| SerializeError::Policy {
+                message: format!("{what} value {v} does not fit u32"),
+            })?;
+            bytes[at..at + 4].copy_from_slice(&v.to_be_bytes());
+            Ok(())
+        };
+        let root = tree.root();
+        let Some(root_node) = tree.node(root) else { return Ok(bytes) };
+        for &cid in &root_node.children {
+            let Some(n) = tree.node(cid) else { continue };
+            if n.span.len < 12 || n.flags.malformed || n.flags.trailing || !crate::png::chunks::is_chunk_type(&n.label) {
+                continue;
+            }
+            let (Ok(start), Ok(end)) = (to_usize(n.span.start), to_usize(n.span.start + n.span.len)) else { continue };
+            if end > bytes.len() || start + 4 > end {
+                continue; // spans beyond current bytes: best-effort skip
+            }
+            match len_policy {
+                RecalcPolicy::Recalculate => {
+                    write_u32(&mut bytes, start, n.span.len - 12, "chunk length")?;
+                }
+                RecalcPolicy::Explicit(v) => write_u32(&mut bytes, start, v, "explicit chunk length")?,
+                RecalcPolicy::Preserve => {}
+            }
+            match crc_policy {
+                RecalcPolicy::Recalculate => {
+                    let crc = crc32(&bytes[start + 4..end - 4]);
+                    bytes[end - 4..end].copy_from_slice(&crc.to_be_bytes());
+                }
+                RecalcPolicy::Explicit(v) => write_u32(&mut bytes, end - 4, v, "explicit chunk CRC")?,
+                RecalcPolicy::Preserve => {}
+            }
+        }
+        Ok(bytes)
+    }
+
     // preview: default unavailable until the tolerant decoder (F019).
 }
 
@@ -116,6 +217,8 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
     let mut seen_idat = false;
     let mut prev_was_idat = false;
     let mut saw_iend = false;
+    let mut ctx = ChunkContext::default();
+    let mut seen_bkgd_hist = false;
 
     while offset < file_len {
         let remaining = file_len - offset;
@@ -176,9 +279,10 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
         // Data payload child (span-referenced, never copied into a field).
         let data_start = offset + 8;
         let data_len = if complete { u64::from(length) } else { remaining - 8 };
+        let mut data_node_id = None;
         if data_len > 0 {
             if let Ok(data_node) = b.add_node(chunk_node, NodeKind::Payload, "data", Span::new(data_start, data_len), NodeFlags::default()) {
-                let _ = data_node;
+                data_node_id = Some(data_node);
                 node_count += 1;
             }
         }
@@ -197,6 +301,12 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                 }
                 if crc.finish() != stored {
                     issues.push(Issue::new(Severity::Error, "png.crc", format!("{ty} CRC mismatch: stored {stored:#010x}, computed {:#010x}", crc.finish())).at_target(path.clone()).at_span(Span::new(crc_at, 4)));
+                }
+            }
+            // Critical-chunk content fields + validity (F015).
+            if let Ok(i) = to_usize(data_start) {
+                if let Some(data) = i.checked_add(length as usize).and_then(|end| bytes.get(i..end)) {
+                    fields::decorate(&mut b, chunk_node, data_node_id, &ty, data, data_start, &path, &mut ctx, limits, &mut node_count, &mut issues);
                 }
             }
         } else {
@@ -226,12 +336,20 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
                 if seen_idat {
                     issues.push(Issue::new(Severity::Error, "png.order", "PLTE after IDAT").at_target(path.clone()));
                 }
+                if seen_bkgd_hist {
+                    issues.push(Issue::new(Severity::Error, "png.order", "bKGD/hIST must follow PLTE").at_target(path.clone()));
+                }
             }
             "IDAT" => {
                 if seen_idat && !prev_was_idat {
                     issues.push(Issue::new(Severity::Warning, "png.idat_noncontiguous", "IDAT chunks must be contiguous").at_target(path.clone()));
                 }
                 seen_idat = true;
+            }
+            "tRNS" => {
+                if seen_idat {
+                    issues.push(Issue::new(Severity::Error, "png.order", "tRNS after IDAT").at_target(path.clone()));
+                }
             }
             "IEND" => {
                 if length != 0 {
@@ -249,6 +367,33 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
             }
             _ => {}
         }
+        // --- Ancillary ordering / instance rules (F016; W3C PNG Table 5.3) ---
+        const SINGLE_INSTANCE: &[&str] = &[
+            "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "pHYs", "bKGD", "hIST", "tIME",
+            "acTL", "eXIf", "cICP", "mDCV", "cLLI",
+        ];
+        if SINGLE_INSTANCE.contains(&ty.as_str()) && label_counts.get(&ty).copied().unwrap_or(0) > 1 {
+            issues.push(Issue::new(Severity::Error, "png.duplicate", format!("{ty} may appear only once")).at_target(path.clone()));
+        }
+        match ty.as_str() {
+            "gAMA" | "cHRM" | "sRGB" | "iCCP" | "sBIT" | "cICP" | "mDCV" | "cLLI" => {
+                if ctx.plte_seen || seen_idat {
+                    issues.push(Issue::new(Severity::Error, "png.order", format!("{ty} must precede PLTE and IDAT")).at_target(path.clone()));
+                }
+            }
+            "bKGD" | "hIST" => {
+                if seen_idat {
+                    issues.push(Issue::new(Severity::Error, "png.order", format!("{ty} must precede IDAT")).at_target(path.clone()));
+                }
+                seen_bkgd_hist = true; // after-PLTE checked when PLTE arrives
+            }
+            "pHYs" | "sPLT" | "acTL" => {
+                if seen_idat {
+                    issues.push(Issue::new(Severity::Error, "png.order", format!("{ty} must precede IDAT")).at_target(path.clone()));
+                }
+            }
+            _ => {}
+        }
         prev_was_idat = ty == "IDAT";
         offset += chunk_total;
         chunk_index += 1;
@@ -256,6 +401,17 @@ pub fn parse_png(bytes: &[u8], limits: &Limits) -> ParseOutcome {
 
     if !saw_iend {
         issues.push(Issue::new(Severity::Warning, "png.missing_iend", "no IEND found (truncated or malformed file)"));
+    }
+    if !seen_idat {
+        issues.push(Issue::new(Severity::Warning, "png.missing_idat", "no IDAT found"));
+    }
+    if let Some(ihdr) = ctx.ihdr {
+        if ihdr.color_type == 3 && !ctx.plte_seen {
+            issues.push(Issue::new(Severity::Error, "png.plte_missing", "color type 3 (palette) requires a PLTE chunk"));
+        }
+    }
+    if label_counts.contains_key("iCCP") && label_counts.contains_key("sRGB") {
+        issues.push(Issue::new(Severity::Error, "png.color_conflict", "iCCP and sRGB shall not both appear"));
     }
     finish(b, issues)
 }
@@ -514,5 +670,163 @@ mod tests {
             let out = parse(&bytes);
             assert!(out.tree.node_count() >= 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use crate::png::fixture::{chunk, ihdr_data, minimal_png, png_with_unknown_and_trailing, SIGNATURE};
+    use rasterweave_core::ops::{Editor, MutationOp};
+    use rasterweave_core::tree::Span;
+    use rasterweave_core::validation::{ValidityMode, ValidationStatus};
+    use std::sync::Arc;
+
+    fn editor(bytes: &[u8], mode: ValidityMode) -> Editor {
+        let out = parse_png(bytes, &Limits::default());
+        let mut ed = Editor::new(Arc::from(bytes.to_vec())).with_tree(out.tree);
+        ed.set_mode(mode);
+        ed
+    }
+
+    #[test]
+    fn preserve_export_fixes_length_and_crc_after_payload_edit() {
+        let bytes = minimal_png();
+        let mut ed = editor(&bytes, ValidityMode::Preserve);
+        // Insert 3 bytes strictly inside IDAT data (data spans 41..46).
+        ed.apply(&MutationOp::RawInsert { at: 43, bytes: vec![9, 9, 9] }).unwrap();
+        let stale = ed.materialize().unwrap();
+        assert_ne!(stale, bytes);
+        // Export applies requested fixups to a copy; document untouched.
+        let exported = PngAdapter.serialize(&ed).unwrap();
+        assert_ne!(exported, stale);
+        assert_eq!(ed.materialize().unwrap(), stale, "serialize must not mutate the document");
+        let out = parse_png(&exported, &Limits::default());
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        // IDAT length field now declares 8 data bytes.
+        let idat_start = 8 + 25; // signature + IHDR chunk
+        assert_eq!(u32::from_be_bytes(exported[idat_start..idat_start + 4].try_into().unwrap()), 8);
+    }
+
+    #[test]
+    fn raw_and_structural_keep_bad_crc_deliberately() {
+        let mut bytes = minimal_png();
+        let crc_at = bytes.len() - 12 - 4;
+        bytes[crc_at] ^= 0xFF;
+        for mode in [ValidityMode::Raw, ValidityMode::Structural] {
+            let ed = editor(&bytes, mode);
+            assert_eq!(PngAdapter.serialize(&ed).unwrap(), bytes, "{mode:?} must preserve the bad CRC");
+        }
+        // Default editor (Raw) round-trip unaffected.
+        let ed = Editor::new(Arc::from(bytes.clone())).with_tree(parse_png(&bytes, &Limits::default()).tree);
+        assert_eq!(PngAdapter.serialize(&ed).unwrap(), bytes);
+    }
+
+    #[test]
+    fn explicit_crc_and_length_written() {
+        let bytes = minimal_png();
+        let mut ed = editor(&bytes, ValidityMode::Raw);
+        ed.policies_mut().set("png.chunk_crc", RecalcPolicy::Explicit(0xDEAD_BEEF));
+        let exported = PngAdapter.serialize(&ed).unwrap();
+        let idat_crc_at = 8 + 25 + 12 + 5 - 4; // IDAT chunk end - 4
+        assert_eq!(&exported[idat_crc_at..idat_crc_at + 4], &[0xDE, 0xAD, 0xBE, 0xEF]);
+        // Length untouched (Preserve default in Raw mode).
+        assert_eq!(&exported[8 + 25..8 + 25 + 4], &[0, 0, 0, 5]);
+        // Explicit length.
+        let mut ed2 = editor(&bytes, ValidityMode::Raw);
+        ed2.policies_mut().set("png.chunk_length", RecalcPolicy::Explicit(999));
+        let ex2 = PngAdapter.serialize(&ed2).unwrap();
+        assert_eq!(u32::from_be_bytes(ex2[8 + 25..8 + 29].try_into().unwrap()), 999);
+        // Out-of-range explicit values are policy errors, never truncation.
+        let mut ed3 = editor(&bytes, ValidityMode::Raw);
+        ed3.policies_mut().set("png.chunk_crc", RecalcPolicy::Explicit(u64::MAX));
+        assert!(matches!(PngAdapter.serialize(&ed3), Err(SerializeError::Policy { .. })));
+    }
+
+    #[test]
+    fn preserve_noop_on_clean_file_and_truncated_skipped() {
+        let bytes = minimal_png();
+        let ed = editor(&bytes, ValidityMode::Preserve);
+        assert_eq!(PngAdapter.serialize(&ed).unwrap(), bytes);
+        // Truncated chunk: malformed node skipped verbatim even in Preserve.
+        let cut = &bytes[..8 + 8 + 5];
+        let ed2 = editor(cut, ValidityMode::Preserve);
+        assert_eq!(PngAdapter.serialize(&ed2).unwrap(), cut);
+    }
+
+    #[test]
+    fn unknown_chunk_crc_recalculated_in_preserve() {
+        let mut bytes = png_with_unknown_and_trailing();
+        // Corrupt prVt CRC: prVt starts at 8+25, data len 15 → crc at 8+25+8+15.
+        let crc_at = 8 + 25 + 8 + 15;
+        bytes[crc_at] ^= 0xFF;
+        let ed = editor(&bytes, ValidityMode::Preserve);
+        let exported = PngAdapter.serialize(&ed).unwrap();
+        let out = parse_png(&exported, &Limits::default());
+        assert!(!out.issues.iter().any(|i| i.code == "png.crc"), "{:?}", out.issues);
+        // Trailing bytes untouched.
+        assert_eq!(&exported[exported.len() - 13..], b"TRAILING-JUNK");
+    }
+
+    #[test]
+    fn ancillary_ordering_and_instance_rules() {
+        let build = |chunks: Vec<(&[u8; 4], Vec<u8>)>| {
+            let mut b = SIGNATURE.to_vec();
+            b.extend_from_slice(&chunk(b"IHDR", &ihdr_data(1, 1, 8, 2, 0, 0, 0)));
+            for (ty, data) in chunks {
+                b.extend_from_slice(&chunk(ty, &data));
+            }
+            b.extend_from_slice(&chunk(b"IDAT", &[1]));
+            b.extend_from_slice(&chunk(b"IEND", &[]));
+            b
+        };
+        let codes = |b: &[u8]| -> Vec<String> {
+            parse_png(b, &Limits::default()).issues.iter().map(|i| i.code.clone()).collect()
+        };
+        // gAMA after IDAT is impossible in this builder (IDAT last); put gAMA
+        // after a first IDAT by appending manually.
+        let mut late = build(vec![(b"gAMA", vec![0, 0, 0, 1])]);
+        // valid: gAMA before IDAT → no order issue
+        assert!(!codes(&late).contains(&"png.order".to_string()));
+        // gAMA after IDAT: rebuild with IDAT before gAMA.
+        let mut b = SIGNATURE.to_vec();
+        b.extend_from_slice(&chunk(b"IHDR", &ihdr_data(1, 1, 8, 2, 0, 0, 0)));
+        b.extend_from_slice(&chunk(b"IDAT", &[1]));
+        b.extend_from_slice(&chunk(b"gAMA", &[0, 0, 0, 1]));
+        b.extend_from_slice(&chunk(b"IEND", &[]));
+        assert!(codes(&b).contains(&"png.order".to_string()));
+        // Duplicate gAMA.
+        let dup = build(vec![(b"gAMA", vec![0, 0, 0, 1]), (b"gAMA", vec![0, 0, 0, 2])]);
+        assert!(codes(&dup).contains(&"png.duplicate".to_string()));
+        // bKGD before PLTE (palette image).
+        let mut b2 = SIGNATURE.to_vec();
+        b2.extend_from_slice(&chunk(b"IHDR", &ihdr_data(1, 1, 4, 3, 0, 0, 0)));
+        b2.extend_from_slice(&chunk(b"bKGD", &[0]));
+        b2.extend_from_slice(&chunk(b"PLTE", &[1, 2, 3]));
+        b2.extend_from_slice(&chunk(b"IDAT", &[1]));
+        b2.extend_from_slice(&chunk(b"IEND", &[]));
+        assert!(parse_png(&b2, &Limits::default()).issues.iter().any(|i| i.code == "png.order" && i.message.contains("bKGD")));
+        // pHYs after IDAT.
+        let mut b3 = SIGNATURE.to_vec();
+        b3.extend_from_slice(&chunk(b"IHDR", &ihdr_data(1, 1, 8, 2, 0, 0, 0)));
+        b3.extend_from_slice(&chunk(b"IDAT", &[1]));
+        b3.extend_from_slice(&chunk(b"pHYs", &[0, 0, 0, 1, 0, 0, 0, 1, 1]));
+        b3.extend_from_slice(&chunk(b"IEND", &[]));
+        assert!(codes(&b3).contains(&"png.order".to_string()));
+        // iCCP + sRGB conflict.
+        let mut iccp = vec![b'p', 0];
+        iccp.extend_from_slice(&[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        let conflict = build(vec![(b"iCCP", iccp), (b"sRGB", vec![0])]);
+        assert!(codes(&conflict).contains(&"png.color_conflict".to_string()));
+        // Valid ancillary order: gAMA/cHRM/sRGB/sBIT/pHYs before IDAT, tIME anywhere.
+        let ok = build(vec![
+            (b"gAMA", vec![0, 0, 0, 1]),
+            (b"sRGB", vec![0]),
+            (b"pHYs", vec![0, 0, 0, 1, 0, 0, 0, 1, 1]),
+            (b"tIME", vec![7, 1, 1, 0, 0, 0]),
+        ]);
+        let c = codes(&ok);
+        assert!(!c.contains(&"png.order".to_string()) && !c.contains(&"png.duplicate".to_string()), "{c:?}");
+        let _ = &mut late;
     }
 }

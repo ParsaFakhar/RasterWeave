@@ -38,6 +38,28 @@ pub fn minimal_png() -> Vec<u8> {
     out
 }
 
+/// Palette PNG: IHDR(2x2, depth 4, color 3) + PLTE(3 entries) + tRNS(2
+/// alphas) + IDAT(opaque) + IEND. Structurally valid; IDAT not decode-valid.
+pub fn palette_png() -> Vec<u8> {
+    let mut out = SIGNATURE.to_vec();
+    out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 4, 3, 0, 0, 0)));
+    out.extend_from_slice(&chunk(b"PLTE", &[10, 20, 30, 40, 50, 60, 70, 80, 90]));
+    out.extend_from_slice(&chunk(b"tRNS", &[128, 255]));
+    out.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x01]));
+    out.extend_from_slice(&chunk(b"IEND", &[]));
+    out
+}
+
+/// PNG with a tEXt chunk between IHDR and IDAT (reorder/insert target).
+pub fn png_with_text() -> Vec<u8> {
+    let mut out = SIGNATURE.to_vec();
+    out.extend_from_slice(&chunk(b"IHDR", &ihdr_data(2, 2, 8, 2, 0, 0, 0)));
+    out.extend_from_slice(&chunk(b"tEXt", b"Key\0Value"));
+    out.extend_from_slice(&chunk(b"IDAT", &[0x78, 0x9C, 0x01, 0x02, 0x03]));
+    out.extend_from_slice(&chunk(b"IEND", &[]));
+    out
+}
+
 /// PNG with a private safe-to-copy unknown chunk and trailing bytes.
 pub fn png_with_unknown_and_trailing() -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();

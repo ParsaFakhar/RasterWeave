@@ -1,29 +1,29 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
-Planned code: `crates/rasterweave-formats/src/png/{parse,fields,decode}.rs` (F014–F023).
-Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉ zlib RFC 1950,⁡ deflate RFC 1951.︎
-Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎
+Code: `png/{parse,fields,chunks,ancillary}.rs` (F014–F017 done); `zlib.rs`/`decode.rs` planned (F018–F023).
+Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉ zlib RFC 1950,⁡⁡ deflate RFC 1951.︎︎
+Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
-| P01 | A | Signature (8 bytes) | magic; editable raw | I R S B | UNIMPLEMENTED |
-| P02 | B | Chunk walk/ordering | length/type/data/CRC spans; ordering rules validated | I O | UNIMPLEMENTED |
-| P03 | B | Unknown/private chunks | verbatim, safe-to-copy bit visible | I R N D U O | UNIMPLEMENTED |
-| P04 | B | IEND + trailing data | end marker; trailing verbatim | I R S T | UNIMPLEMENTED |
-| P05 | B | Truncated/incomplete chunks | malformed nodes + issues | I | UNIMPLEMENTED |
-| P06 | C | Chunk length field | recalc policy on payload edits | I R S L | UNIMPLEMENTED |
-| P07 | R | Chunk CRC32 | recalc/preserve/explicit | I R S | UNIMPLEMENTED |
-| P08 | F | IHDR.width | u32; checked dims | I R S V | UNIMPLEMENTED |
-| P09 | F | IHDR.height | u32 | I R S V | UNIMPLEMENTED |
-| P10 | F/P | IHDR.bitdepth | 1/2/4/8/16; validity vs colortype | I R S V | UNIMPLEMENTED |
-| P11 | P | IHDR.colortype | gray/rgb/palette/alpha combos | I R S V | UNIMPLEMENTED |
-| P12 | G | IHDR.compression method | 0=deflate; others invalid-but-editable | I R S | UNIMPLEMENTED |
-| P13 | G | IHDR.filter method | 0; adaptive filtering per row | I R S | UNIMPLEMENTED |
-| P14 | G | IHDR.interlace | 0/1 Adam7 | I R S | UNIMPLEMENTED |
-| P15 | K | PLTE entries + count | palette RGB triples | I R S N D U O L | UNIMPLEMENTED |
-| P16 | K | tRNS (palette form) | per-index alpha | I R S N D L | UNIMPLEMENTED |
-| P17 | K | tRNS (gray/RGB form) | color-key transparency | I R S | UNIMPLEMENTED |
-| P18 | I | IDAT chunks (multi) | concat/split, raw replace | I R S N D U O T | UNIMPLEMENTED |
+| P01 | A | Signature (8 bytes) | signature node + magic field; mismatch flagged, walk continues (parse.rs) | I R S B | IMPLEMENTED |
+| P02 | B | Chunk walk/ordering | total chunk walk; length/type/data/CRC spans; ordering basics (parse.rs) | I O | IMPLEMENTED |
+| P03 | B | Unknown/private chunks | unknown/private verbatim; ancillary/private/reserved/safe_to_copy bit fields | I R N D U O | IMPLEMENTED |
+| P04 | B | IEND + trailing data | IEND node; post-IEND bytes as Trailing node + info issue | I R S T | IMPLEMENTED |
+| P05 | B | Truncated/incomplete chunks | truncated chunks Malformed+issues; every-truncation totality test | I | IMPLEMENTED |
+| P06 | C | Chunk length field | length field + png.chunk_length policy (recalc from span/preserve/explicit) on export | I R S L | IMPLEMENTED |
+| P07 | R | Chunk CRC32 | CRC inspect/verify + png.chunk_crc policy (recalc/preserve/explicit); bad CRC kept in Raw | I R S | IMPLEMENTED |
+| P08 | F | IHDR.width | U32 BE field; zero-dim issue; SetField edit tested | I R S V | IMPLEMENTED |
+| P09 | F | IHDR.height | U32 BE field; zero-dim issue | I R S V | IMPLEMENTED |
+| P10 | F/P | IHDR.bitdepth | U8 field; depth-vs-colortype validity issue | I R S V | IMPLEMENTED |
+| P11 | P | IHDR.colortype | Enum field w/ names; undefined-type + combo issues | I R S V | IMPLEMENTED |
+| P12 | G | IHDR.compression method | Enum field; !=0 flagged, still editable | I R S | IMPLEMENTED |
+| P13 | G | IHDR.filter method | method Enum field; per-row filter bytes F021 | I R S | IMPLEMENTED |
+| P14 | G | IHDR.interlace | Enum none/adam7; >1 flagged; pass layout F019 | I R S | IMPLEMENTED |
+| P15 | K | PLTE entries + count | entry nodes r/g/b under data; count derived; length/count/forbidden rules | I R S N D U O L | IMPLEMENTED |
+| P16 | K | tRNS (palette form) | alpha nodes; count rule incl. tRNS-before-PLTE retroactive check | I R S N D L | IMPLEMENTED |
+| P17 | K | tRNS (gray/RGB form) | gray U16 / RGB 3xU16 fields; length + forbidden rules | I R S | IMPLEMENTED |
+| P18 | I | IDAT chunks (multi) | ordered IDAT list (fields::idat_nodes); concat/split/raw replace F018 | I R S N D U O T | PARTIAL |
 | P19 | G | zlib header CMF/FLG | compression info/window, check bits, dict flag | I R S B | UNIMPLEMENTED |
 | P20 | H | Deflate block structure | stored/fixed/dynamic; huffman trees inspect | I R S | UNIMPLEMENTED |
 | P21 | R | Adler-32 | recalc/preserve policy | I R S | UNIMPLEMENTED |
@@ -33,27 +33,33 @@ Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTE
 | P25 | J | Pixel samples 8/16-bit | via tolerant decode; independent of structure | I R S | UNIMPLEMENTED |
 | P26 | J | Palette indexes | index-plane editing | I R S | UNIMPLEMENTED |
 | P27 | J | Re-encode IDAT | chosen filters + zlib params, explicit | S | UNIMPLEMENTED |
-| P28 | Q | tEXt | keyword + Latin-1 text | I R S N D U | UNIMPLEMENTED |
-| P29 | Q/I | zTXt | compressed text | I R S N D U | UNIMPLEMENTED |
-| P30 | Q | iTXt | UTF-8, lang/translated keyword | I R S N D U | UNIMPLEMENTED |
-| P31 | N | eXIf | EXIF via shared engine (F052) | I R S N D | UNIMPLEMENTED |
-| P32 | K | gAMA | gamma u32 | I R S N D | UNIMPLEMENTED |
-| P33 | K | cHRM | white point + primaries | I R S N D | UNIMPLEMENTED |
-| P34 | K | sRGB | rendering intent enum | I R S N D | UNIMPLEMENTED |
-| P35 | K/N | iCCP | profile name + zlib ICC (F053) | I R S N D | UNIMPLEMENTED |
-| P36 | K | sBIT | significant bits per channel | I R S N D | UNIMPLEMENTED |
-| P37 | F | pHYs | pixels/unit + unit specifier | I R S N D | UNIMPLEMENTED |
-| P38 | N | tIME | modification timestamp | I R S N D | UNIMPLEMENTED |
-| P39 | K | bKGD | background color/index | I R S N D | UNIMPLEMENTED |
-| P40 | K | hIST | palette histogram | I R S N D | UNIMPLEMENTED |
-| P41 | K | sPLT | suggested palette | I R S N D | UNIMPLEMENTED |
-| P42 | K | cICP (PNG3 HDR) | coding-independent code points | I R S N D | UNIMPLEMENTED |
-| P43 | K | mDCV (PNG3 HDR) | mastering display color volume | I R S N D | UNIMPLEMENTED |
-| P44 | K | cLLI (PNG3 HDR) | content light level info | I R S N D | UNIMPLEMENTED |
+| P28 | Q | tEXt | keyword/text Latin-1 fields; 1–79/printable/null rules; Latin-1 SetField interception | I R S N D U | IMPLEMENTED |
+| P29 | Q/I | zTXt | keyword + method fields; compressed_text payload; inflate F018/F019 | I R S N D U | IMPLEMENTED |
+| P30 | Q | iTXt | keyword/flag/method/lang/translated/text fields; UTF-8 validation; compressed payload | I R S N D U | IMPLEMENTED |
+| P31 | N | eXIf | recognized payload; shared EXIF engine F052 | I R S N D | PARTIAL |
+| P32 | K | gAMA | gamma U32; zero + length issues | I R S N D | IMPLEMENTED |
+| P33 | K | cHRM | 8×U32 chromaticity fields; length issue | I R S N D | IMPLEMENTED |
+| P34 | K | sRGB | rendering_intent enum; undefined-value issue | I R S N D | IMPLEMENTED |
+| P35 | K/N | iCCP | profile_name/method fields + compressed_profile payload; ICC engine F053 | I R S N D | PARTIAL |
+| P36 | K | sBIT | per-channel U8 by colortype; 1–depth range issues | I R S N D | IMPLEMENTED |
+| P37 | F | pHYs | x/y U32 + unit enum; length issue | I R S N D | IMPLEMENTED |
+| P38 | N | tIME | year U16 + 5×U8; range issues incl. leap second | I R S N D | IMPLEMENTED |
+| P39 | K | bKGD | index/gray/RGB forms by colortype; index-range issue | I R S N D | IMPLEMENTED |
+| P40 | K | hIST | freq U16 fields; 2×PLTE-count length rule | I R S N D | IMPLEMENTED |
+| P41 | K | sPLT | name/depth fields + entry nodes (8/16-bit); ragged-length issue | I R S N D | IMPLEMENTED |
+| P42 | K | cICP (PNG3 HDR) | 4×U8 fields; full-range enum | I R S N D | IMPLEMENTED |
+| P43 | K | mDCV (PNG3 HDR) | 8×U16 chromaticities + 2×U32 luminance; len 24 | I R S N D | IMPLEMENTED |
+| P44 | K | cLLI (PNG3 HDR) | 2×U32 light levels; len 8 | I R S N D | IMPLEMENTED |
 | P45 | M | acTL | num_frames, num_plays | I R S N D | UNIMPLEMENTED |
 | P46 | M | fcTL | seq, dims, offsets, delay num/den, dispose/blend | I R S N D U O | UNIMPLEMENTED |
 | P47 | M/I | fdAT | seq number + frame data | I R S N D U O T | UNIMPLEMENTED |
 | P48 | M | Frame ops | add/remove/reorder frames; default-image relation | N D U O | UNIMPLEMENTED |
-| P49 | S | Chunk dependency rules | PLTE-before-IDAT, ordering issues | I | UNIMPLEMENTED |
+| P49 | S | Chunk dependency rules | critical+ancillary order/dup/iCCP-sRGB rules as issues; Preserve-mode op enforcement; APNG seq F022 | I | IMPLEMENTED |
 | P50 | U | Malformed variants | bad CRC/length/order/dims vs data | I V | UNIMPLEMENTED |
-| P51 | B | Round-trip fixture | serialize(parse(b))==b smoke | X | UNIMPLEMENTED |
+| P51 | B | Round-trip fixture | serialize(parse(b))==b fixture tests incl. unknown/trailing/truncated (14 tests) | X | IMPLEMENTED |
+| P52 | B | sTER (registered) | stereo mode enum; discovered F017 | I R S | IMPLEMENTED |
+| P53 | F | oFFs (registered) | signed x/y offsets + unit enum; discovered F017 | I R S | IMPLEMENTED |
+| P54 | F | sCAL (registered) | physical scale: unit + ASCII width/height; discovered F017 | I R S | IMPLEMENTED |
+| P55 | G | pCAL (registered) | calibration name/zero/max/equation/count/unit fields; params payload; discovered F017 | I R S | IMPLEMENTED |
+| P56 | R | dSIG (registered) | digital signature payload opaque verbatim; discovered F017 | I R | IMPLEMENTED |
+| P57 | B | fRAc (registered) | fractal payload opaque verbatim; discovered F017 | I R | IMPLEMENTED |
