@@ -105,6 +105,10 @@ pub fn gif87a_minimal() -> Vec<u8> {
 
 /// 2x2 GIF89a animation: NETSCAPE loop, two frames (second with a 2-entry
 /// LCT + interlace flag), GCE delays/transparency, comment, trailer.
+/// Both LZW streams are deliberately imperfect so tolerant-decode tests see
+/// partial frames: frame 0 decodes four literal pixels then runs past the
+/// expected count without an EOI; frame 1 decodes four pixels but its code
+/// stream ends before an EOI can be read.
 pub fn gif89a_animated() -> Vec<u8> {
     let mut out = b"GIF89a".to_vec();
     out.extend_from_slice(&lsd(2, 2, 0x81, 0, 0)); // GCT flag, size 1 -> 4 entries
@@ -112,11 +116,11 @@ pub fn gif89a_animated() -> Vec<u8> {
     out.extend_from_slice(&netscape(0));
     out.extend_from_slice(&gce(1, false, false, 10, 0));
     out.extend_from_slice(&image_descriptor(0, 0, 2, 2, 0x00));
-    out.extend_from_slice(&image_data(2, &[0x44, 0x01, 0x02, 0x03]));
+    out.extend_from_slice(&image_data(2, &[0x44, 0x34, 0xFF, 0xFF]));
     out.extend_from_slice(&gce(2, false, true, 20, 3));
     out.extend_from_slice(&image_descriptor(0, 0, 2, 2, 0xC0)); // LCT + interlace, size 0
     out.extend_from_slice(&color_table(&[[10, 20, 30], [40, 50, 60]]));
-    out.extend_from_slice(&image_data(2, &[0xAA, 0xBB]));
+    out.extend_from_slice(&image_data(2, &[0x44, 0x02]));
     out.extend_from_slice(&comment(b"hi"));
     out.push(0x3B);
     out

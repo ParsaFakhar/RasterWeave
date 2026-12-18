@@ -559,7 +559,12 @@ pub fn preview_gif(bytes: &[u8], lim: &PreviewLimits) -> PreviewOutcome {
             return PreviewOutcome::failed(issues);
         }
     };
-    let partial = !frame.complete || issues.iter().any(|i| i.severity == Severity::Error);
+    // Structural truncation makes the render partial even when the first
+    // frame itself decoded fully: later frames or data may have been lost.
+    let partial = !frame.complete
+        || issues.iter().any(|i| {
+            i.severity == Severity::Error || i.code == "gif.truncated" || i.code == "gif.trailer"
+        });
     if partial {
         PreviewOutcome::partial(image, issues)
     } else {
@@ -571,7 +576,7 @@ pub fn preview_gif(bytes: &[u8], lim: &PreviewLimits) -> PreviewOutcome {
 // Sub-block-aware LZW stream access (G22/G23)
 // ---------------------------------------------------------------------------
 
-fn lzw_data_span(editor: &Editor, image: &str) -> Result<Span, EditError> {
+pub(crate) fn lzw_data_span(editor: &Editor, image: &str) -> Result<Span, EditError> {
     let tree = editor.tree().ok_or(EditError::NoTree)?;
     let path = format!("{image}/image_data/lzw_data");
     let Some(PathTarget::Node(nid)) = tree.resolve_path(&path) else {
@@ -582,6 +587,18 @@ fn lzw_data_span(editor: &Editor, image: &str) -> Result<Span, EditError> {
         return Err(EditError::Unsupported(format!("{path} is malformed; raw editing only")));
     }
     Ok(node.span)
+}
+
+/// Re-chunk raw code bytes into a GIF sub-block chain: <=255-byte blocks
+/// with length prefixes and a 0x00 terminator.
+pub(crate) fn chunk_sub_blocks(codes: &[u8]) -> Vec<u8> {
+    let mut chain = Vec::with_capacity(codes.len() + codes.len() / 255 + 1);
+    for chunk in codes.chunks(255) {
+        chain.push(chunk.len() as u8);
+        chain.extend_from_slice(chunk);
+    }
+    chain.push(0x00);
+    chain
 }
 
 /// Read an image's LZW code bytes: the concatenated sub-block payloads of
@@ -604,12 +621,7 @@ pub fn read_lzw_stream(editor: &Editor, image: &str) -> Result<Vec<u8>, EditErro
 /// `image_data/lzw_header/min_code_size` when the stream requires it.
 pub fn replace_lzw_stream(editor: &mut Editor, image: &str, codes: &[u8]) -> Result<OpOutcome, EditError> {
     let span = lzw_data_span(editor, image)?;
-    let mut chain = Vec::with_capacity(codes.len() + codes.len() / 255 + 1);
-    for chunk in codes.chunks(255) {
-        chain.push(chunk.len() as u8);
-        chain.extend_from_slice(chunk);
-    }
-    chain.push(0x00);
+    let chain = chunk_sub_blocks(codes);
     let out = editor.apply(&MutationOp::RawReplace { range: span, bytes: chain })?;
     crate::gif::edit::resync_tree(editor)?;
     Ok(out)
@@ -651,6 +663,48 @@ mod tests {
         out
     }
 
+    /// Pack codes LSB-first with the GIF variable-width schedule: width
+    /// starts at mcs+1, resets on clear, and grows after a dictionary entry
+    /// is added when the next code reaches 2^width (12-bit cap). Mirrors
+    /// `decode_lzw`, so hand-built literal streams stay readable across
+    /// width boundaries.
+    fn pack_codes_gif(codes: &[u16], mcs: u8) -> Vec<u8> {
+        let cc = 1u16 << mcs;
+        let eoi = cc + 1;
+        let mut width = mcs + 1;
+        let mut next = cc + 2;
+        let mut prev = false;
+        let mut out = Vec::new();
+        let mut acc = 0u32;
+        let mut bits = 0u32;
+        for &c in codes {
+            acc |= u32::from(c) << bits;
+            bits += u32::from(width);
+            while bits >= 8 {
+                out.push((acc & 0xFF) as u8);
+                acc >>= 8;
+                bits -= 8;
+            }
+            if c == cc {
+                width = mcs + 1;
+                next = cc + 2;
+                prev = false;
+            } else if c != eoi {
+                if prev && next < 4096 {
+                    next += 1;
+                    if next == (1u16 << width) && width < 12 {
+                        width += 1;
+                    }
+                }
+                prev = true;
+            }
+        }
+        if bits > 0 {
+            out.push((acc & 0xFF) as u8);
+        }
+        out
+    }
+
     fn lcg(seed: &mut u64) -> u8 {
         *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (*seed >> 33) as u8
@@ -679,7 +733,7 @@ mod tests {
         // Decode with a reference: build expected indices by simulating
         // the dictionary on literal-only input (all codes < cc here).
         let expected: Vec<u8> = codes[1..codes.len() - 1].iter().map(|&c| c as u8).collect();
-        let data = pack_codes(&codes, 3);
+        let data = pack_codes_gif(&codes, 2);
         let out = decode_lzw(2, &data, expected.len() as u64, &Limits::default());
         assert_eq!(out.indices, expected);
         assert!(out.complete, "{:?}", out.issues);
@@ -790,7 +844,7 @@ mod tests {
         codes.push(257);
         let stream = pack_codes(&codes, 9);
         let mut gif = b"GIF89a".to_vec();
-        gif.extend_from_slice(&lsd(4, 4, 0x80, 0, 0));
+        gif.extend_from_slice(&lsd(4, 4, 0x83, 0, 0)); // GCT size 3 -> 16 entries
         let entries: Vec<[u8; 3]> = (0..16).map(|i| [i as u8, 0, 0]).collect();
         gif.extend_from_slice(&color_table(&entries));
         gif.extend_from_slice(&image_descriptor(0, 0, 4, 4, 0x40));
@@ -937,7 +991,7 @@ mod tests {
         assert!(replace_lzw_stream(&mut ed, "gif/image[3]", &[0x44]).is_err());
         // Truncated chain: read refuses instead of guessing.
         let full = gif87a_minimal();
-        let cut = &full[..full.len() - 1]; // drop the terminator
+        let cut = &full[..full.len() - 2]; // drop the terminator and trailer
         let ed2 = editor_for(cut);
         assert!(read_lzw_stream(&ed2, "gif/image").is_err());
     }
@@ -950,7 +1004,8 @@ mod tests {
         for mcs in 2u8..=8 {
             for len in [1usize, 2, 100, 1000, 5000] {
                 let mut seed = 0xC0FFEEu64 ^ u64::from(mcs) ^ len as u64;
-                let indices: Vec<u8> = (0..len).map(|_| lcg(&mut seed) % (1 << mcs.min(8))).collect();
+                let mask = ((1u32 << mcs.min(8)) - 1) as u8;
+                let indices: Vec<u8> = (0..len).map(|_| lcg(&mut seed) & mask).collect();
                 let encoded = weezl::encode::Encoder::new(weezl::BitOrder::Lsb, mcs)
                     .encode(&indices)
                     .expect("weezl encodes valid indices");

@@ -1,8 +1,8 @@
 {
-  "run": 10,
+  "run": 11,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F029",
-  "next_action": "F029: gif LZW stream access + tolerant decoder. New crates/rasterweave-formats/src/gif/decode.rs: own GIF LZW decoder (variable-width codes starting min_code_size+1, clear=2^mcs, EOI=clear+1, table reset on clear, deferred-clear handling, 12-bit cap; concatenate sub-block chain bytes; tolerant: partial index output + issues on bad code size/truncation/missing EOI, never panics); interlace 4-pass row order (start 0 step 8, start 4 step 8, start 2 step 4, start 1 step 2); first-frame preview via FormatAdapter::preview (index->RGBA8 through GCT/LCT + GCE transparent index; full disposal compositing is F030) following bmp/decode.rs preview_bmp pattern (PreviewOutcome/PreviewLimits); sub-block-aware lzw_data raw replace helper (re-chunk <=255 + terminator). Oracles: weezl 0.2.1 (workspace dep, S04) for differential LZW decode; gif 0.14.2 optional. Tests: 1x1 clear/pixel/EOI fixture decode, animated frame indices, interlace order, truncation/garbage tolerance, raw-replace round-trip, oracle agreement. Update INVENTORY/gif.md G10/G22/G23 (+G24 partial if decode-only), FORMAT_MATRIX, TEST_PLAN. Then F030 (pixel-index editing + frame operations).",
+  "current_feature": "F030",
+  "next_action": "F030 part 2 (frame ops): new gif/frames.rs — delete_frame/duplicate_frame/move_frame treating GCE+image as one unit (byte-range Raw ops + resync, Preserve ordering kept); then part 3: disposal/blending compositing preview (G26/G27). Part 1 DONE: encode_lzw + edit_pixels (69 gif tests, 73 oracle-gif).",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -348,8 +348,8 @@
     {
       "id": "F029",
       "name": "gif: LZW stream access + tolerant decoder",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 29,
       "tier": 1,
       "depends_on": [
@@ -361,7 +361,7 @@
     {
       "id": "F030",
       "name": "gif: pixel-index editing + frame operations",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 30,
       "tier": 1,

@@ -20,6 +20,7 @@
 pub mod decode;
 pub mod edit;
 pub mod parse;
+pub mod pixels;
 
 #[cfg(test)]
 mod fixture;
@@ -29,4 +30,8 @@ pub use decode::{
     DecodedGif, GifFrame, LzwOutcome,
 };
 pub use edit::{check_order, delete_color_entry, insert_color_entry, resize_color_table, EditError};
+pub use pixels::{
+    edit_pixels, encode_lzw, get_index, interlace, reencode_frame, rgba8, set_index, PixelEditOutcome,
+    PixelError,
+};
 pub use parse::GifAdapter;
