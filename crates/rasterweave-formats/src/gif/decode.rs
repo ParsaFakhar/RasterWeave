@@ -9,8 +9,8 @@
 //! - [`decode_gif`]: block walk collecting per-frame index buffers
 //!   (deinterlaced via the 4-pass order), effective palettes (LCT or GCT),
 //!   and the GCE state (disposal/delay/transparency) scoping each frame.
-//! - [`preview_gif`]: first-frame RGBA8 on a transparent canvas +
-//!   `PreviewLimits` clamping. Full disposal/blending compositing is F030.
+//! - [`preview_gif`]: all-frame disposal/blending compositing (core in
+//!   [`crate::gif::composite`]) + `PreviewLimits` clamping.
 //! - [`read_lzw_stream`]/[`replace_lzw_stream`]: sub-block-aware raw access
 //!   to an image's LZW code bytes (concatenated payloads; replacement
 //!   re-chunks ≤255 and restores the terminator).
@@ -488,70 +488,28 @@ pub fn decode_gif(bytes: &[u8], limits: &Limits) -> DecodedGif {
 }
 
 // ---------------------------------------------------------------------------
-// Preview (first frame; full compositing is F030)
+// Preview (composited; semantics in gif::composite, F030)
 // ---------------------------------------------------------------------------
 
-/// Best-effort first-frame preview on a transparent canvas. Partial renders
-/// zero-fill undecoded pixels; issues anchor every disagreement.
+/// Best-effort compositing preview (F030): every frame is drawn with
+/// disposal/blending semantics ([`crate::gif::composite::composite_gif`])
+/// and the final canvas is downscaled under `lim`. Undecoded pixels of
+/// partial frames leave the underlying canvas untouched; issues anchor
+/// every disagreement.
 pub fn preview_gif(bytes: &[u8], lim: &PreviewLimits) -> PreviewOutcome {
     let limits = Limits::default();
     let img = decode_gif(bytes, &limits);
     let mut issues = img.issues.clone();
-    let Some(frame) = img.frames.first() else {
-        issues.push(err("gif.decode", "no decodable image block"));
-        return PreviewOutcome::failed(issues);
-    };
-    issues.extend(frame.issues.clone());
-    let (cw, ch) = (img.canvas_width, img.canvas_height);
-    if cw == 0 || ch == 0 {
-        issues.push(err("gif.geometry", "zero canvas dimensions; nothing to render"));
-        return PreviewOutcome::failed(issues);
+    for f in &img.frames {
+        issues.extend(f.issues.clone());
     }
-    let out_bytes = u64::from(cw) * u64::from(ch) * 4;
-    if let Err(e) = limits.check_alloc(out_bytes) {
-        issues.push(e.into());
+    let comp = crate::gif::composite::composite_gif(&img, &limits);
+    let ok = comp.succeeded();
+    issues.extend(comp.issues);
+    if !ok {
         return PreviewOutcome::failed(issues);
     }
-    let n = usize::try_from(out_bytes).unwrap_or(usize::MAX);
-    let mut rgba = Vec::new();
-    if rgba.try_reserve_exact(n).is_err() {
-        issues.push(err("gif.preview", format!("RGBA8 allocation of {n} bytes failed")));
-        return PreviewOutcome::failed(issues);
-    }
-    rgba.resize(n, 0);
-    let mut oob_palette = 0u64;
-    let mut clipped = false;
-    for y in 0..frame.height {
-        for x in 0..frame.width {
-            let (dx, dy) = (frame.left + x, frame.top + y);
-            if dx >= cw || dy >= ch {
-                clipped = true;
-                continue;
-            }
-            let idx = frame.indices.get((y * frame.width + x) as usize).copied().unwrap_or(0);
-            if frame.transparent == Some(idx) {
-                continue; // transparent canvas pixel
-            }
-            let Some(color) = frame.palette.get(usize::from(idx)) else {
-                oob_palette += 1;
-                continue;
-            };
-            let at = (dy as usize * cw as usize + dx as usize) * 4;
-            if let Some(d) = rgba.get_mut(at..at + 4) {
-                d.copy_from_slice(&[color[0], color[1], color[2], 255]);
-            }
-        }
-    }
-    if clipped {
-        issues.push(warn("gif.geometry", "frame extends beyond the canvas; out-of-canvas pixels clipped in preview"));
-    }
-    if oob_palette > 0 {
-        issues.push(warn("gif.palette", format!("{oob_palette} pixel index/indices outside the palette; rendered transparent")));
-    }
-    if img.frames.len() > 1 {
-        issues.push(info("gif.preview", "preview renders the first frame only; disposal/blending compositing arrives with F030"));
-    }
-    let full = PreviewImage { width: cw, height: ch, rgba };
+    let full = PreviewImage { width: comp.width, height: comp.height, rgba: comp.rgba };
     let image = match full.downscaled(lim) {
         Ok(i) => i,
         Err(e) => {
@@ -559,9 +517,12 @@ pub fn preview_gif(bytes: &[u8], lim: &PreviewLimits) -> PreviewOutcome {
             return PreviewOutcome::failed(issues);
         }
     };
-    // Structural truncation makes the render partial even when the first
-    // frame itself decoded fully: later frames or data may have been lost.
-    let partial = !frame.complete
+    if img.frames.len() > 1 {
+        issues.push(info("gif.preview", format!("preview composites {} frames (disposal/blending)", img.frames.len())));
+    }
+    // Structural truncation or any incomplete frame makes the render
+    // partial even when the final canvas looks complete.
+    let partial = img.frames.iter().any(|f| !f.complete)
         || issues.iter().any(|i| {
             i.severity == Severity::Error || i.code == "gif.truncated" || i.code == "gif.trailer"
         });
@@ -941,9 +902,19 @@ mod tests {
         let doc = Document::new(Arc::from(gif.clone()));
         let via = GifAdapter.preview(&doc, &lim);
         assert_eq!(via.image, out.image);
-        // Animated preview notes the first-frame limitation.
+        // Animated preview composites all frames (F030) and reports it.
         let out = preview_gif(&gif89a_animated(), &PreviewLimits::default());
-        assert!(out.issues.iter().any(|i| i.code == "gif.preview" && i.message.contains("first frame")));
+        assert!(out.succeeded() && out.partial);
+        assert!(out.issues.iter().any(|i| i.code == "gif.preview" && i.message.contains("composites 2 frames")));
+        // Frame 1 fully covers the canvas with opaque LCT colors, so the
+        // final canvas is exactly frame 1 rendered through its own palette.
+        let bytes = gif89a_animated();
+        let img = decode_gif(&bytes, &Limits::default());
+        let f1 = &img.frames[1];
+        let expected: Vec<u8> = f1.indices.iter()
+            .flat_map(|&i| { let c = f1.palette[usize::from(i)]; [c[0], c[1], c[2], 255] })
+            .collect();
+        assert_eq!(out.image.unwrap().rgba, expected);
     }
 
     // --- Stream raw access ---------------------------------------------------

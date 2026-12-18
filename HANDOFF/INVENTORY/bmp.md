@@ -5,22 +5,22 @@ Code: `crates/rasterweave-formats/src/bmp/{parse,fields,policy,decode,pixels}.rs
 BITMAPFILEHEADER/BITMAPINFOHEADER/V4/V5 (S22).
 Ops legend: see core.md.
 
-Status at Run 8 (2026-12-12): F024 landed — total parse of BITMAPFILEHEADER,︄︄︄ all DIB
+Status at Run 8 (2026-12-12): F024 landed — total parse of BITMAPFILEHEADER,︄︄︄︄ all DIB
 variants (CORE 12, OS22X 16/64, INFO 40, V2 52, V3 56, V4 108, V5 124), BI_BITFIELDS /
-BI_ALPHABITFIELDS mask blocks,︌︌︌ RGBQUAD/RGBTRIPLE palettes, gaps and trailing bytes
-verbatim, RLE/embedded payloads as opaque nodes,︈︈︈ malformed-input audits as issues.︅︅︅
+BI_ALPHABITFIELDS mask blocks,︌︌︌︌ RGBQUAD/RGBTRIPLE palettes, gaps and trailing bytes
+verbatim, RLE/embedded payloads as opaque nodes,︈︈︈︈ malformed-input audits as issues.︅︅︅︅
 `serialize(parse(b)) == b` over 14 generated fixtures (28 tests). Field editing + dependent recalculation landed with F025: every DIB variant field and
 every palette entry is editable through the generic `SetField` op (signed width/height
-including negative top-down values),⁬⁬ and export applies the `bmp.bf_size` /
+including negative top-down values),⁬⁬⁬ and export applies the `bmp.bf_size` /
 `bmp.bf_off_bits` / `bmp.size_image` policies (Preserve mode recalculates from the
-exported bytes and the located pixel array,︃︃︃ Structural/Raw preserve stale values,︌︌︌
-Explicit writes a controlled inconsistency).​​ 37 bmp tests;‪‪ 140 formats + 108 core.⁢⁢
+exported bytes and the located pixel array,︃︃︃︃ Structural/Raw preserve stale values,︌︌︌︌
+Explicit writes a controlled inconsistency).​​​ 37 bmp tests;‪‪‪ 140 formats + 108 core.⁢⁢⁢
  F026 landed (Run 9): own tolerant decoder (1/4/8-bit palette, 16/24/32-bit direct
 incl. bitfields masks, top-down, row padding, RLE4/RLE8 with EOL/EOF/delta escapes),
-index/RGBA8 edits with fidelity control,⁫⁫ packed + RLE re-encode,​​ one-transaction payload
+index/RGBA8 edits with fidelity control,⁫⁫⁫ packed + RLE re-encode,​​​ one-transaction payload
 replacement with explicit bfSize/biSizeImage dependent updates (D024), palette entry
 insert/delete with clrused/bfOffBits/bfSize consistency. RLE8 full-byte index bug fixed
-(regression test). 57 bmp tests;⁭⁭ 160 formats + 108 core,⁢⁢ zero warnings.
+(regression test). 57 bmp tests;⁭⁭⁭ 160 formats + 108 core,⁢⁢⁢ zero warnings.
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

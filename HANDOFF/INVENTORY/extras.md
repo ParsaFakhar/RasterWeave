@@ -1,8 +1,8 @@
 # INVENTORY — additional formats (TGA, PNM/PAM, QOI, Radiance HDR, PSD, DDS, EXR-optional)
 
 Planned code: `crates/rasterweave-formats/src/{tga,pnm,qoi,hdr,psd,dds,exr}.rs` (F075–F081).
-Specs: TGA 2.0 (S28), PNM/PAM (S29), QOI (S26), Radiance RGBE (S27); PSD/DDS/EXR specs to source at implementation.⁡⁡⁡⁡⁡⁡⁡⁡
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎
+Specs: TGA 2.0 (S28), PNM/PAM (S29), QOI (S26), Radiance RGBE (S27); PSD/DDS/EXR specs to source at implementation.⁡⁡⁡⁡⁡⁡⁡⁡⁡
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

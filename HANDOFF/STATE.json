@@ -1,8 +1,8 @@
 {
-  "run": 11,
+  "run": 12,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F030",
-  "next_action": "F030 part 2 (frame ops): new gif/frames.rs — delete_frame/duplicate_frame/move_frame treating GCE+image as one unit (byte-range Raw ops + resync, Preserve ordering kept); then part 3: disposal/blending compositing preview (G26/G27). Part 1 DONE: encode_lzw + edit_pixels (69 gif tests, 73 oracle-gif).",
+  "current_feature": "F031",
+  "next_action": "F031 — jpeg marker segment parser round-trip: SOI..EOI marker walk; APPn/COM; DQT/DHT/DRI/SOFn/SOS/DNL/DAC/DHP/EXP; entropy-coded spans with FF00 stuffing + RSTn; trailing data; truncated segments as malformed nodes; generated-fixture round-trip. Follow the gif/png adapter pattern (total walk + TreeBuilder, issues never panic, serialize(parse(b))==b; U8 fields need .with_endian(Endian::Little) for generic SetField, D026). F030 DONE this run (pixels part 1 verified pre-existing; frames.rs part 2; composite.rs part 3; records updated; D027/D028). Then F032.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -361,8 +361,8 @@
     {
       "id": "F030",
       "name": "gif: pixel-index editing + frame operations",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 30,
       "tier": 1,
       "depends_on": [
@@ -374,7 +374,7 @@
     {
       "id": "F031",
       "name": "jpeg: marker segment parser round-trip",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 31,
       "tier": 1,

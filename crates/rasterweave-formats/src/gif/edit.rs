@@ -330,7 +330,7 @@ pub fn check_order(labels: &[String]) -> Vec<Issue> {
 }
 
 /// Root-child labels in tree order (header/blocks/trailing all included).
-fn root_labels(tree: &StructureTree) -> Vec<String> {
+pub(crate) fn root_labels(tree: &StructureTree) -> Vec<String> {
     let root = tree.root();
     tree.node(root)
         .map(|r| r.children.iter().filter_map(|&c| tree.node(c).map(|n| n.label.clone())).collect())

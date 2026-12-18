@@ -86,8 +86,8 @@ impl FormatAdapter for GifAdapter {
         Ok(None)
     }
 
-    /// Best-effort first-frame preview (F029); full disposal/blending
-    /// compositing arrives with F030. Decoding never gates editing.
+    /// Best-effort compositing preview (F029/F030): all frames drawn with
+    /// disposal/blending. Decoding never gates editing.
     fn preview(&self, doc: &Document, lim: &PreviewLimits) -> PreviewOutcome {
         match doc.materialize() {
             Ok(bytes) => crate::gif::decode::preview_gif(&bytes, lim),
