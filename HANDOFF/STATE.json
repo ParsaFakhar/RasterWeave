@@ -1,8 +1,8 @@
 {
-  "run": 12,
+  "run": 13,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F031",
-  "next_action": "F031 — jpeg marker segment parser round-trip: SOI..EOI marker walk; APPn/COM; DQT/DHT/DRI/SOFn/SOS/DNL/DAC/DHP/EXP; entropy-coded spans with FF00 stuffing + RSTn; trailing data; truncated segments as malformed nodes; generated-fixture round-trip. Follow the gif/png adapter pattern (total walk + TreeBuilder, issues never panic, serialize(parse(b))==b; U8 fields need .with_endian(Endian::Little) for generic SetField, D026). F030 DONE this run (pixels part 1 verified pre-existing; frames.rs part 2; composite.rs part 3; records updated; D027/D028). Then F032.",
+  "current_feature": "F033",
+  "next_action": "F033 — jpeg entropy-coded scan data access (new jpeg/scans.rs, follow gif decode.rs read_lzw_stream/replace_lzw_stream pattern): scan payload read/replace/truncate/extend via span-only scan_data nodes (materialize ranges, never duplicate megabytes in the tree); byte-stuffing-aware inspection (FF00 stuffed bytes vs markers vs fill), restart marker manipulation (insert/delete/reorder RSTn inside scans, DRI consistency reported), bit-level edits inside entropy data (core Bits op on scan offsets), multi-scan span mapping (per-SOS scan index). Preserve-mode replacements keep stuffing well-formed; raw mode allows controlled inconsistency. Then records + F034.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -374,8 +374,8 @@
     {
       "id": "F031",
       "name": "jpeg: marker segment parser round-trip",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 31,
       "tier": 1,
       "depends_on": [
@@ -386,8 +386,8 @@
     {
       "id": "F032",
       "name": "jpeg: structural field + coding table editing",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 32,
       "tier": 1,
       "depends_on": [
@@ -398,7 +398,7 @@
     {
       "id": "F033",
       "name": "jpeg: entropy-coded scan data access",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 33,
       "tier": 1,

@@ -15,8 +15,9 @@
 //! editing/recalc policies arrive with F032; tolerant decode with F036 —
 //! decoding never gates editing (TASK 3.12).
 
-use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, Sniff};
+use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, SerializeError, Sniff};
 use rasterweave_core::limits::Limits;
+use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
 use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, Span, StructureTree, TreeBuilder};
 use rasterweave_core::validation::{Issue, Severity};
 
@@ -44,6 +45,25 @@ impl FormatAdapter for JpegAdapter {
 
     fn parse(&self, bytes: &[u8], limits: &Limits) -> ParseOutcome {
         parse_jpeg(bytes, limits)
+    }
+
+    /// F032: Preserve-mode size-changing payload edits rebuild the segment
+    /// length in-transaction (D024/D026); SOS structural ops move the whole
+    /// SOS+scan unit; T.81 ordering guards the rest. Other modes fall through
+    /// to the generic engine (controlled inconsistencies, D021).
+    fn apply(&self, editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
+        crate::jpeg::edit::apply_hook(editor, op)
+    }
+
+    /// Export with the requested `jpeg.segment_length` policy fixups
+    /// (Recalculate/Preserve/Explicit; mode defaults: Preserve recalculates,
+    /// Structural/Raw preserve). Fixups touch only the materialized copy —
+    /// the document and its history are never rewritten (D021).
+    fn serialize(&self, editor: &Editor) -> Result<Vec<u8>, SerializeError> {
+        let mut bytes = editor.materialize()?;
+        let Some(tree) = editor.tree() else { return Ok(bytes) };
+        crate::jpeg::policy::apply_policies(&mut bytes, tree, editor.policies())?;
+        Ok(bytes)
     }
 }
 
@@ -901,7 +921,7 @@ mod tests {
         assert!(codes(&out).contains(&"jpeg.truncated".to_string()));
         // SOF component count disagrees with length.
         let mut sof = sof0(8, 8);
-        sof[6] = 4; // count byte (payload offset 5 -> segment offset 6)
+        sof[9] = 4; // count byte (payload offset 5 + 4-byte segment header FF C0 len_hi len_lo)
         let mut bytes = vec![0xFF, 0xD8];
         bytes.extend_from_slice(&sof);
         bytes.extend_from_slice(&[0xFF, 0xD9]);
