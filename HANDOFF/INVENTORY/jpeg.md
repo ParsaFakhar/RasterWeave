@@ -1,14 +1,17 @@
 # INVENTORY — JPEG (JFIF/EXIF, baseline/progressive/arithmetic)
 
-Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,fixture}.rs`
+Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,fixture}.rs`
 (F031 parse + F032 editing + F033 scan access done); `decode.rs` planned (F036–F037).
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
-Ops legend: see core.md. Status at Run 14 (2026-12-20): F033 landed —
-stuffing-aware scan layout (Data/Stuffed/Fill/Restart + destuffed logical
-view), raw/logical scan read/replace/truncate/extend, bit edits with
-in-transaction stuffing transitions, RSTn insert/delete/renumber, multi-scan
-mapping + DRI reporting (46 jpeg tests; F031 parse + F032 editing were
-already done).
+Ops legend: see core.md. Status at Run 15 (2026-12-20): F034 + F035 landed —
+`jpeg/metadata.rs` (APPn/COM listing with family classification and
+payload/body spans, body read/replace with in-transaction length rebuild in
+Preserve, ICC_PROFILE chain reassembly + split/merge write-back, JFIF
+thumbnail read/replace, COM text helpers, metadata segment insert/delete)
+and `jpeg/progressive.rs` (frame kind + scan-script model, T.81 G.1 ordering/
+refinement/coverage audits, DQT/DHT/DAC dependency checks, DHP…EXP levels,
+guarded Ss/Se/Ah/Al edits). 69 jpeg tests (F031 parse + F032 editing + F033
+scan access + F034 metadata + F035 scan script).
 PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
@@ -18,32 +21,32 @@ PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 | J03 | B | Unknown markers | verbatim + unknown flag + jpeg.unknown_marker issue; N/D/U/O via generic engine + ordering guard (F031/F032) | I R N D U O | IMPLEMENTED |
 | J04 | B | EOI + trailing data | EOI + trailing verbatim + jpeg.trailing; nested SOI warned + preserved; multi-image walk deferred (F031) | I R S T | PARTIAL |
 | J05 | C | Segment length fields | u16 BE field + audits (F031); in-transaction rebuild on payload resize + jpeg.segment_length export policy Recalculate/Preserve/Explicit (F032) | I R S L | IMPLEMENTED |
-| J06 | N/Q | APP0 JFIF | version/units/density/thumbnail fields + edits; thumbnail resize constrained to 3×x×y in Preserve (F031/F032) | I R S N D | IMPLEMENTED |
-| J07 | O | JFXX extension | extension_code + thumbnail node (F031); unconstrained thumbnail data resize (F032); extract/replace semantics F034 | I R S N D | PARTIAL |
-| J08 | N | APP1 EXIF | Exif identified + raw payload span + length-consistent data resize (F031/F032); structured editing F052 | I R S N D | PARTIAL |
-| J09 | N | APP1 extended XMP | extended XMP identified + payload resize (F031/F032); reassembly F054 | I R S N D | PARTIAL |
-| J10 | N/K | APP2 ICC multi-segment | chunk_number/chunk_count fields + per-chunk payload resize (F031/F032); reassembly F053 | I R S N D | PARTIAL |
-| J11 | O | APP2 FPXR | FPXR identified, stream objects opaque + payload resize (F031/F032) | I R S | PARTIAL |
-| J12 | N | APP13 Photoshop/IPTC | Photoshop 3.0 identified, 8BIM payload opaque + resize (F031/F032); IIM datasets F054 | I R S N D | PARTIAL |
+| J06 | N/Q | APP0 JFIF | version/units/density/thumbnail fields + edits; thumbnail resize constrained to 3×x×y in Preserve (F031/F032); read/replace thumbnail helper with length rebuild (F034) | I R S N D | IMPLEMENTED |
+| J07 | O | JFXX extension | extension_code + thumbnail node (F031); unconstrained thumbnail data resize (F032); family body read/replace via the metadata helpers, no dedicated JFXX thumbnail accessor yet (F034) | I R S N D | PARTIAL |
+| J08 | N | APP1 EXIF | Exif identified + raw payload span + length-consistent data resize (F031/F032); typed body read/replace with in-transaction length rebuild (F034); structured IFD editing F052 | I R S N D | PARTIAL |
+| J09 | N | APP1 extended XMP | extended XMP identified + payload resize (F031/F032); typed body access (F034); chunk reassembly across segments F054 | I R S N D | PARTIAL |
+| J10 | N/K | APP2 ICC multi-segment | chunk_number/chunk_count fields + per-chunk payload resize (F031/F032); whole-profile reassembly by chunk number with count/gap validation, split/merge write-back in ≤65519-byte chunks, insert when absent (F034) | I R S N D | IMPLEMENTED |
+| J11 | O | APP2 FPXR | FPXR identified, stream objects opaque + payload resize (F031/F032); typed body read/replace only (F034) | I R S | PARTIAL |
+| J12 | N | APP13 Photoshop/IPTC | Photoshop 3.0 identified, 8BIM payload opaque + resize (F031/F032); typed body read/replace (F034); IIM datasets F054 | I R S N D | PARTIAL |
 | J13 | P | APP14 Adobe | version/flags0/flags1/color_transform fields + edits (F031/F032) | I R S N D | IMPLEMENTED |
-| J14 | Q | COM comment | data Bytes field + edits; Preserve resize rebuilds length in one transaction, Structural/Raw keep stale length (F031/F032) | I R S N D U | IMPLEMENTED |
+| J14 | Q | COM comment | data Bytes field + edits; Preserve resize rebuilds length in one transaction, Structural/Raw keep stale length (F031/F032); COM text read/write helpers, lossy UTF-8 (F034) | I R S N D U | IMPLEMENTED |
 | J15 | H | DQT tables | 8/16-bit value edits, table_id/precision bit edits; precision flip = reported controlled reinterpretation (F031/F032) | I R S N D U | IMPLEMENTED |
 | J16 | H | DHT tables | class/id bits, l0..l15 counts, symbols data edits; Preserve resize requires byte count == sum(counts), rebuilds length (F031/F032) | I R S N D U | IMPLEMENTED |
 | J17 | G | DRI restart interval | restart_interval field + edit + payload-length audit (F031/F032) | I R S N D | IMPLEMENTED |
 | J18 | F | SOFn precision/dims | precision/height/width fields + edits + zero-dim warnings (F031/F032) | I R S V | IMPLEMENTED |
 | J19 | F/E | SOFn components | component id/sampling bits/quant selector edits (neighbor nibble preserved); count-vs-length audit reported, never repaired (F031/F032) | I R S N D V | IMPLEMENTED |
-| J20 | P | SOF variants | SOF0–15 named sofN nodes, variant semantics identified (F031); progressive/lossless editing F035 | I R S | IMPLEMENTED |
-| J21 | B | DHP/EXP | DHP geometry + EXP expand bit edits (F031/F032); hierarchical multi-frame semantics F035 | I R S | PARTIAL |
-| J22 | H | DAC | arithmetic conditioning field edits (F031/F032); table insert/delete + semantics F035 | I R S N D | PARTIAL |
+| J20 | P | SOF variants | SOF0–15 named sofN nodes; `FrameKind` (baseline/extended/progressive/lossless/differential) + arithmetic flag resolved from the marker, one frame per script (F031/F035) | I R S | IMPLEMENTED |
+| J21 | B | DHP/EXP | DHP geometry + EXP expand bit edits (F031/F032); DHP…EXP levels with their frame lists + pairing audits (EXP without DHP, DHP never closed) (F035); expansion-factor vs frame-geometry consistency not validated | I R S | PARTIAL |
+| J22 | H | DAC | arithmetic conditioning field edits (F031/F032); conditioning table existence checked per scan for arithmetic frames (F035); whole-table insert/delete still pending | I R S N D | PARTIAL |
 | J23 | F | DNL | number_of_lines field + edit + length audit (F031/F032) | I R S N D | IMPLEMENTED |
 | J24 | G/E | SOS selectors | component selectors + DC/AC table bit edits + count audit (F031/F032) | I R S N D | IMPLEMENTED |
-| J25 | G | Ss/Se/Ah/Al | spectral selection + successive approximation field/bit edits (F031/F032); progressive scan dependency validation F035 | I R S V | IMPLEMENTED |
+| J25 | G | Ss/Se/Ah/Al | spectral selection + successive approximation field/bit edits (F031/F032); scan-script classification (DC/AC initial vs refinement) and `set_scan_params` writing all four fields in one transaction, rolled back in Preserve when the resulting script is invalid (F035) | I R S V | IMPLEMENTED |
 | J26 | I | Entropy-coded scan spans | per-scan entropy_coded_data span-only payload (no Bytes field); raw/logical read-replace-truncate-extend + bit edits (F031/F033); SOS+scan unit delete/dup/reorder in Preserve (F032) | I R S B T | IMPLEMENTED |
 | J27 | I | FF00 byte stuffing | FF00 stays in scan data; stuffing-aware walk (F031); item layout + destuffed logical view, re-stuffing on replace, bit edits add/drop the 00 escape in one op (F033) | I R S B | IMPLEMENTED |
 | J28 | I/G | RSTn markers | restart_marker children (F031); insert/delete/renumber at logical boundaries, never inside FF00; DRI + cycle reported, not enforced (F033) | I R S N D O | IMPLEMENTED |
-| J29 | M | Progressive scan ordering | scan sequence dependencies (F035) | I O | UNIMPLEMENTED |
-| J30 | G | Lossless SOF3 predictors | predictor selection semantics (F035) | I R S | UNIMPLEMENTED |
-| J31 | I | Arithmetic-coded scans | preserved opaque like every scan; scan access works on the opaque bytes (F033); decode strategy F036/D010 | I R S | PARTIAL |
+| J29 | M | Progressive scan ordering | G.1 dependency audits: DC before AC per component, increasing non-overlapping AC bands, refinement chains (Ah = previous Al, Al = Ah-1), AC scans non-interleaved, baseline/sequential parameter constraints, per-component coverage (missing DC = error, uncoded AC = warning) (F035) | I R S V | IMPLEMENTED |
+| J30 | G | Lossless SOF3 predictors | SOF3/7/11/15 classified as lossless; Ss carries the predictor and is validated as 1..=7 with Se=Ah=Al=0; lossless frames skip the DQT requirement (F035) | I R S V | IMPLEMENTED |
+| J31 | I | Arithmetic-coded scans | preserved opaque like every scan; scan access works on the opaque bytes (F033); DAC table references checked instead of DHT for arithmetic frames (F035); decode strategy F036/D010 | I R S | PARTIAL |
 | J32 | H/J | DCT coefficients | own entropy decode -> coefficient edit (F037) | I R S | UNIMPLEMENTED |
 | J33 | J | Pixel samples | decode -> explicit re-encode (F037) | I R S | UNIMPLEMENTED |
 | J34 | G | Re-encode params | quality/tables/sampling explicit (F037) | S | UNIMPLEMENTED |

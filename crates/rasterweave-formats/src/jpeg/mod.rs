@@ -30,6 +30,7 @@ pub mod edit;
 pub mod metadata;
 pub mod parse;
 pub mod policy;
+pub mod progressive;
 pub mod scans;
 
 #[cfg(test)]

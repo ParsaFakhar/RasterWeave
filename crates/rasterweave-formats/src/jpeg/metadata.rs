@@ -273,11 +273,12 @@ pub fn replace_meta_body(
         let new_len = (new_payload_len + 2) as u16;
         let mut ops = Vec::new();
         if new_payload_len != m.payload.len {
-            let Some(len_span) = m.span.len.checked_sub(m.payload.len).and_then(|off| {
-                m.span.start.checked_add(off).map(|start| Span::new(start, 2))
-            }) else {
+            // The length field is the 2 bytes directly before the payload
+            // (the segment span may start earlier on fill bytes).
+            let Some(len_start) = m.payload.start.checked_sub(2) else {
                 return Err(MutationError::Overflow { what: "metadata length span" }.into());
             };
+            let len_span = Span::new(len_start, 2);
             ops.push(MutationOp::RawReplace { range: len_span, bytes: new_len.to_be_bytes().to_vec() });
         }
         ops.push(MutationOp::RawReplace { range: m.body, bytes: body.to_vec() });
@@ -577,16 +578,10 @@ pub fn replace_jfif_thumbnail(
     new_payload.push(y);
     new_payload.extend_from_slice(rgb);
     let new_len = (new_payload_len + 2) as u16;
-    let Some(off) = seg.span.len.checked_sub(seg.payload.len()) else {
+    let Some(len_start) = seg.payload.start.checked_sub(2) else {
         return Err(MutationError::Overflow { what: "JFIF length span" }.into());
     };
-    let len_span = Span::new(
-        seg.span
-            .start
-            .checked_add(off)
-            .ok_or(MutationError::Overflow { what: "JFIF length span" })?,
-        2,
-    );
+    let len_span = Span::new(len_start, 2);
     let mut outcomes = editor.apply_many(&[
         MutationOp::RawReplace { range: len_span, bytes: new_len.to_be_bytes().to_vec() },
         MutationOp::RawReplace { range: seg.payload, bytes: new_payload },
@@ -615,4 +610,301 @@ pub fn set_com_text(editor: &mut Editor, path: &str, text: &str) -> Result<OpOut
         return Err(MetaError::Unsupported(format!("{} is not a COM segment", m.path)));
     }
     replace_meta_body(editor, &m.path, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jpeg::fixture::*;
+    use crate::jpeg::parse::parse_jpeg;
+    use rasterweave_core::adapter::ParseOutcome;
+    use rasterweave_core::limits::Limits;
+    use rasterweave_core::validation::Severity;
+    use std::sync::Arc;
+
+    fn editor_for(bytes: &[u8]) -> Editor {
+        let parsed = parse_jpeg(bytes, &Limits::default());
+        Editor::new(Arc::from(bytes.to_vec())).with_tree(parsed.tree)
+    }
+
+    fn editor_for_preserve(bytes: &[u8]) -> Editor {
+        let mut ed = editor_for(bytes);
+        ed.set_mode(ValidityMode::Preserve);
+        ed
+    }
+
+    fn reparse(ed: &mut Editor) -> ParseOutcome {
+        let bytes = ed.materialize().unwrap();
+        let out = parse_jpeg(&bytes, &Limits::default());
+        ed.set_tree(out.tree.clone());
+        out
+    }
+
+    fn no_errors(out: &ParseOutcome) {
+        assert!(
+            !out.issues.iter().any(|i| i.severity == Severity::Error),
+            "unexpected errors: {:?}",
+            out.issues.iter().filter(|i| i.severity == Severity::Error).collect::<Vec<_>>()
+        );
+    }
+
+    /// SOI + `segments` + a minimal baseline frame/scan (so parses stay clean).
+    fn doc_with(segments: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8];
+        for s in segments {
+            out.extend_from_slice(s);
+        }
+        out.extend_from_slice(&dqt(0, &[16; 64]));
+        out.extend_from_slice(&sof0(8, 8));
+        out.extend_from_slice(&dht_dc());
+        out.extend_from_slice(&sos3(0, 63, 0, 0));
+        out.extend_from_slice(&scan_bytes());
+        out.push(0xFF);
+        out.push(0xD9);
+        out
+    }
+
+    #[test]
+    fn lists_metadata_segments_in_document_order() {
+        let ed = editor_for(&jpeg_metadata());
+        let segs = metadata_segments(&ed).unwrap();
+        assert_eq!(segs.len(), 7, "{segs:?}");
+        assert_eq!(
+            segs.iter().map(|m| m.kind).collect::<Vec<_>>(),
+            vec![
+                MetaKind::Jfif,
+                MetaKind::Exif,
+                MetaKind::Icc,
+                MetaKind::Icc,
+                MetaKind::Adobe,
+                MetaKind::Photoshop,
+                MetaKind::Com
+            ]
+        );
+        let paths: Vec<&str> = segs.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "jpeg/app0[0]",
+                "jpeg/app1[0]",
+                "jpeg/app2[0]",
+                "jpeg/app2[1]",
+                "jpeg/app14[0]",
+                "jpeg/app13[0]",
+                "jpeg/com[0]"
+            ]
+        );
+        assert_eq!(segs[2].chunk_number, Some(1));
+        assert_eq!(segs[2].chunk_count, Some(2));
+        assert_eq!(segs[3].chunk_number, Some(2));
+        // Payload spans exclude the marker+length; bodies exclude the identifier.
+        assert_eq!(segs[2].payload.len, 22);
+        assert_eq!(segs[2].body.len, 8);
+        assert_eq!(segs[2].span.len, 26);
+        assert_eq!(read_meta_body(&ed, "jpeg/app2[0]").unwrap(), vec![0xAA; 8]);
+        assert_eq!(read_meta_body(&ed, "jpeg/app2[1]").unwrap(), vec![0xBB; 8]);
+        assert_eq!(read_meta_body(&ed, "jpeg/com[0]").unwrap(), b"hello");
+        assert_eq!(read_meta_body(&ed, "jpeg/app0[0]").unwrap().len(), 9);
+        assert_eq!(read_meta_body(&ed, "jpeg/app1[0]").unwrap(), b"II\x2A\0\x08\0\0\0");
+        assert_eq!(read_meta_payload(&ed, "jpeg/app1[0]").unwrap().len(), 14);
+    }
+
+    #[test]
+    fn com_body_replace_in_preserve_rebuilds_length_then_undoes() {
+        let original = jpeg_metadata();
+        let mut ed = editor_for_preserve(&original);
+        let text = "metadata text 16";
+        assert_eq!(text.len(), 16);
+        set_com_text(&mut ed, "jpeg/com[0]", text).unwrap();
+
+        let bytes = ed.materialize().unwrap();
+        // FF FE, length 18 (16 payload + 2), text.
+        let mut want = vec![0xFF, 0xFE, 0x00, 0x12];
+        want.extend_from_slice(text.as_bytes());
+        assert!(bytes.windows(want.len()).any(|w| w == want), "length field not rebuilt");
+
+        no_errors(&reparse(&mut ed));
+        assert_eq!(read_com_text(&ed, "jpeg/com[0]").unwrap(), text);
+        let seg = find_meta(&ed, "jpeg/com[0]").unwrap();
+        assert_eq!(seg.payload.len, 16);
+        assert_eq!(seg.span.len, 20);
+
+        assert!(ed.undo().unwrap() >= 1);
+        assert_eq!(ed.materialize().unwrap(), original);
+        no_errors(&reparse(&mut ed));
+        assert_eq!(read_com_text(&ed, "jpeg/com[0]").unwrap(), "hello");
+    }
+
+    #[test]
+    fn raw_mode_keeps_stale_length() {
+        let mut ed = editor_for(&jpeg_metadata());
+        let seg = find_meta(&ed, "jpeg/com[0]").unwrap();
+        let len_off = seg.span.start + 2;
+        assert_eq!(ed.read_range(len_off, len_off + 2).unwrap(), vec![0x00, 0x07]);
+        let before_len = ed.materialize().unwrap().len();
+        replace_meta_body(&mut ed, "jpeg/com[0]", &[b'x'; 40]).unwrap();
+        let bytes = ed.materialize().unwrap();
+        assert_eq!(bytes.len(), before_len + 35);
+        assert_eq!(&bytes[len_off as usize..len_off as usize + 2], &[0x00, 0x07]);
+    }
+
+    #[test]
+    fn insert_and_delete_metadata_segment() {
+        let mut ed = editor_for_preserve(&jpeg_metadata());
+        let payload = b"http://ns.adobe.com/xap/1.0/\0<x/>".to_vec();
+        let out = insert_meta_segment(&mut ed, 0xE1, &payload).unwrap();
+        assert!(out.seq > 0);
+
+        let segs = metadata_segments(&ed).unwrap();
+        assert_eq!(segs.len(), 8);
+        let new = segs.last().unwrap();
+        assert_eq!(new.kind, MetaKind::Xmp);
+        assert_eq!(new.path, "jpeg/app1[1]");
+        assert_eq!(read_meta_payload(&ed, "jpeg/app1[1]").unwrap(), payload);
+        assert_eq!(read_meta_body(&ed, "jpeg/app1[1]").unwrap(), b"<x/>");
+        no_errors(&reparse(&mut ed));
+
+        delete_meta_segment(&mut ed, "jpeg/app1[1]").unwrap();
+        assert_eq!(metadata_segments(&ed).unwrap().len(), 7);
+        no_errors(&reparse(&mut ed));
+        assert!(metadata_segments(&ed).unwrap().iter().all(|m| m.kind != MetaKind::Xmp));
+    }
+
+    #[test]
+    fn insert_refuses_bad_marker_and_oversize_payload() {
+        let mut ed = editor_for_preserve(&jpeg_metadata());
+        let before = ed.materialize().unwrap();
+        assert!(matches!(
+            insert_meta_segment(&mut ed, 0xDB, b"not-app"),
+            Err(MetaError::Unsupported(_))
+        ));
+        assert!(matches!(
+            insert_meta_segment(&mut ed, 0xFE, &vec![b'x'; 65_534]),
+            Err(MetaError::PayloadTooLarge { .. })
+        ));
+        assert_eq!(ed.materialize().unwrap(), before);
+        assert_eq!(metadata_segments(&ed).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn icc_profile_reassembles_independent_of_document_order() {
+        let ed = editor_for(&jpeg_metadata());
+        let p = read_icc_profile(&ed).unwrap();
+        assert_eq!(p.chunks, 2);
+        let mut want = vec![0xAA; 8];
+        want.extend_from_slice(&[0xBB; 8]);
+        assert_eq!(p.data, want);
+
+        // Chunk 2 stored before chunk 1: numbering, not order, decides.
+        let rev = doc_with(&[icc_app2(2, 2, &[0xBB; 8]), icc_app2(1, 2, &[0xAA; 8])]);
+        let ed = editor_for(&rev);
+        assert_eq!(read_icc_profile(&ed).unwrap().data, want);
+    }
+
+    #[test]
+    fn icc_mismatch_is_malformed() {
+        let one = doc_with(&[icc_app2(1, 2, &[0xAA; 8])]);
+        let ed = editor_for(&one);
+        assert!(matches!(read_icc_profile(&ed), Err(MetaError::Malformed { kind: "ICC", .. })));
+
+        let dis = doc_with(&[icc_app2(1, 2, &[0xAA; 8]), icc_app2(2, 3, &[0xBB; 8])]);
+        let ed = editor_for(&dis);
+        assert!(matches!(read_icc_profile(&ed), Err(MetaError::Malformed { kind: "ICC", .. })));
+
+        let none = editor_for(&jpeg_baseline());
+        assert!(matches!(read_icc_profile(&none), Err(MetaError::Unsupported(_))));
+    }
+
+    #[test]
+    fn write_icc_profile_splits_then_merges_contiguously() {
+        let mut ed = editor_for_preserve(&jpeg_metadata());
+        let big = vec![0x5A; 70_000];
+        write_icc_profile(&mut ed, &big).unwrap();
+        let p = read_icc_profile(&ed).unwrap();
+        assert_eq!((p.chunks, p.data.len()), (2, 70_000));
+        assert_eq!(p.data, big);
+
+        let segs: Vec<MetaRef> = metadata_segments(&ed)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == MetaKind::Icc)
+            .collect();
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].chunk_number, Some(1));
+        assert_eq!(segs[1].chunk_number, Some(2));
+        assert_eq!(read_meta_body(&ed, &segs[0].path).unwrap().len(), 65_519);
+        assert_eq!(read_meta_body(&ed, &segs[1].path).unwrap().len(), 4_481);
+        no_errors(&reparse(&mut ed));
+
+        write_icc_profile(&mut ed, &[0x11; 16]).unwrap();
+        let p = read_icc_profile(&ed).unwrap();
+        assert_eq!((p.chunks, p.data.as_slice()), (1, &[0x11u8; 16][..]));
+        no_errors(&reparse(&mut ed));
+
+        assert!(matches!(
+            write_icc_profile(&mut ed, &[]),
+            Err(MetaError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn write_icc_profile_refuses_non_contiguous_chain() {
+        let bytes = doc_with(&[icc_app2(1, 2, &[0xAA; 8]), com(b"gap"), icc_app2(2, 2, &[0xBB; 8])]);
+        let mut ed = editor_for_preserve(&bytes);
+        assert!(matches!(
+            write_icc_profile(&mut ed, &[0u8; 16]),
+            Err(MetaError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn jfif_thumbnail_roundtrip_and_size_guard() {
+        let mut ed = editor_for_preserve(&jpeg_metadata());
+        assert_eq!(read_jfif_thumbnail(&ed).unwrap(), None);
+
+        let rgb: Vec<u8> = (0..12u8).collect();
+        replace_jfif_thumbnail(&mut ed, 2, 2, &rgb).unwrap();
+        no_errors(&reparse(&mut ed));
+        assert_eq!(
+            read_jfif_thumbnail(&ed).unwrap(),
+            Some(JfifThumbnail { x: 2, y: 2, rgb: rgb.clone() })
+        );
+        let seg = find_meta(&ed, "jpeg/app0[0]").unwrap();
+        assert_eq!(seg.payload.len, 26);
+        assert_eq!(seg.span.len, 30);
+
+        assert!(matches!(
+            replace_jfif_thumbnail(&mut ed, 2, 2, &rgb[..11]),
+            Err(MetaError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn com_text_is_lossy_utf8_and_guards_kind() {
+        let ed = editor_for(&jpeg_metadata());
+        assert_eq!(read_com_text(&ed, "jpeg/com[0]").unwrap(), "hello");
+        assert!(matches!(read_com_text(&ed, "jpeg/app0[0]"), Err(MetaError::Unsupported(_))));
+
+        let lossy = doc_with(&[com(&[0x41, 0xFF, 0x42])]);
+        let ed = editor_for(&lossy);
+        assert_eq!(read_com_text(&ed, "jpeg/com[0]").unwrap(), "A\u{FFFD}B");
+        assert!(matches!(
+            set_com_text(&mut editor_for(&lossy), "jpeg/app1[0]", "x"),
+            Err(MetaError::NotMetadata(_))
+        ));
+    }
+
+    #[test]
+    fn non_metadata_targets_and_missing_tree() {
+        let ed = editor_for(&jpeg_metadata());
+        assert!(matches!(find_meta(&ed, "jpeg/dqt[0]"), Err(MetaError::NotMetadata(_))));
+        assert!(matches!(find_meta(&ed, "jpeg/nope"), Err(MetaError::NotMetadata(_))));
+        assert!(matches!(
+            find_meta(&ed, "jpeg/app2[0]/identifier"),
+            Err(MetaError::NotMetadata(_))
+        ));
+
+        let bare = Editor::new(Arc::from(jpeg_metadata()));
+        assert!(matches!(metadata_segments(&bare), Err(MetaError::NoTree)));
+    }
 }
