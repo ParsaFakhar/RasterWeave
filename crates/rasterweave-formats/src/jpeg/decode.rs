@@ -206,7 +206,7 @@ pub(crate) struct Huff {
 }
 
 impl Huff {
-    fn build(counts: &[u8; 16], symbols: &[u8]) -> Self {
+    pub(crate) fn build(counts: &[u8; 16], symbols: &[u8]) -> Self {
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
         let syms = if symbols.len() > total { symbols[..total].to_vec() } else { symbols.to_vec() };
         let mut min_code = [0i32; 17];
@@ -424,7 +424,7 @@ fn extend(v: i32, size: u8) -> i32 {
 // IDCT
 // ---------------------------------------------------------------------------
 
-fn idct_basis() -> &'static [[f32; 8]; 8] {
+pub(crate) fn idct_basis() -> &'static [[f32; 8]; 8] {
     static M: OnceLock<[[f32; 8]; 8]> = OnceLock::new();
     M.get_or_init(|| {
         let mut m = [[0f32; 8]; 8];
@@ -1235,7 +1235,7 @@ pub(crate) fn sampling_max(frame: &Frame) -> (u8, u8) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Transform {
+pub(crate) enum Transform {
     YCbCr,
     Rgb,
     Ycck,
@@ -1243,7 +1243,7 @@ enum Transform {
 
 /// Decide the colour transform: Adobe APP14 wins (0 = RGB, 2 = YCCK,
 /// otherwise YCbCr), then `R`/`G`/`B` component ids, then JFIF's YCbCr.
-fn color_transform(frame: &Frame, adobe: Option<u8>) -> Transform {
+pub(crate) fn color_transform(frame: &Frame, adobe: Option<u8>) -> Transform {
     if let Some(t) = adobe {
         return match t {
             0 => Transform::Rgb,
@@ -1551,6 +1551,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Clone)]
+    #[derive(Debug)]
     pub(crate) struct Opts {
         pub(crate) quant: u8,
         pub(crate) sof: u8,

@@ -98,7 +98,7 @@ pub struct CoefView {
     pub partial: bool,
 }
 
-fn comp_grid(frame: &Frame, c: &Comp) -> (usize, usize) {
+pub(crate) fn comp_grid(frame: &Frame, c: &Comp) -> (usize, usize) {
     let (hmax, vmax) = sampling_max(frame);
     let cw = div_ceil(frame.width.saturating_mul(u32::from(c.h)), u32::from(hmax)).max(1);
     let ch = div_ceil(frame.height.saturating_mul(u32::from(c.v)), u32::from(vmax)).max(1);
@@ -214,7 +214,7 @@ fn locate(view: &ScanCoefs, scan: usize, comp_id: u8, bx: usize, by: usize) -> R
     Ok(comp)
 }
 
-fn expected_blocks(ctx: &ScanContext) -> usize {
+pub(crate) fn expected_blocks(ctx: &ScanContext) -> usize {
     let (hmax, vmax) = sampling_max(&ctx.frame);
     if ctx.slots.len() > 1 {
         let mx = div_ceil(ctx.frame.width, 8u32.saturating_mul(u32::from(hmax))) as usize;
@@ -374,7 +374,7 @@ fn restart(w: &mut BitWriter, chunks: &mut Vec<Vec<u8>>, seen: &mut u8) {
     *seen += 1;
 }
 
-fn encode_scan(ctx: &ScanContext, blocks: &[CoefBlock]) -> Result<Vec<u8>, CoefError> {
+pub(crate) fn encode_scan(ctx: &ScanContext, blocks: &[CoefBlock]) -> Result<Vec<u8>, CoefError> {
     let mut map: HashMap<(usize, usize, usize), [i32; 64]> = HashMap::with_capacity(blocks.len());
     for b in blocks {
         map.insert((b.comp, b.bx, b.by), b.coef);
@@ -452,7 +452,7 @@ mod tests {
     use crate::jpeg::decode::tests::{Fixture, Opts};
     use crate::jpeg::parse::parse_jpeg;
     use rasterweave_core::limits::Limits;
-    use rasterweave_core::ops::ValidityMode;
+    use rasterweave_core::validation::ValidityMode;
     use rasterweave_core::preview::PreviewLimits;
     use std::sync::Arc;
 
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn ac_edit_round_trips_through_the_decoder() {
-        let mut fx = Fixture::rgb(8, 8);
+        let fx = Fixture::rgb(8, 8);
         let bytes = fx.build(&Opts::default());
         let mut ed = preserve(&bytes);
         set_coefficient(&mut ed, 0, 1, 0, 0, 1, 60).unwrap();
@@ -562,6 +562,7 @@ mod tests {
         // Edit the LAST MCU's Y DC: prediction across restarts must hold.
         set_coefficient(&mut ed, 0, 1, 3, 3, 0, 15 * 24 + 100).unwrap();
         let after = ed.materialize().unwrap();
+        assert_ne!(after, bytes, "the DC edit must change the scan");
         let scan = scans::read_scan_raw(&ed, 0).unwrap();
         let markers: Vec<u8> = scan
             .windows(2)
@@ -671,7 +672,7 @@ mod tests {
 
     #[test]
     fn block_replace_and_quant_interaction() {
-        let mut fx = Fixture::rgb(8, 8);
+        let fx = Fixture::rgb(8, 8);
         let bytes = fx.build(&Opts { quant: 2, ..Opts::default() });
         let mut ed = preserve(&bytes);
         let mut coef = [0i32; 64];

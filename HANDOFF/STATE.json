@@ -1,8 +1,8 @@
 {
-  "run": 17,
+  "run": 18,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F037",
-  "next_action": "F037 — JPEG DCT coefficient + pixel editing, re-encode (PLAN first, then slices): (1) coefficient inspection: reuse decode.rs machinery (BitReader/Huff/decode_block) to expose per-block dequantized coefficients with scan/block addressing over baseline scans; (2) coefficient editing: write back via re-entropy-coding of the affected scan with the SAME tables/geometry (Preserve keeps restart slots, re-stuffs FF00, one undoable transaction; refuse when the scan is not baseline-decodable); (3) pixel editing: decode → explicit re-encode with controlled quality/tables/sampling, replacing only the scan payload(s) — never implicit re-encode of untouched regions, untouched segments byte-preserved; (4) re-encode params explicit (quality/tables/sampling). Inventory J32/J33/J34 → IMPLEMENTED as landed; records + own gate (cargo test --workspace + cargo check --workspace --all-targets, zero warnings). F036 done run 17: 18 decode tests + zune oracle 19/19 (±2/px), 108 core + 342 formats.",
+  "current_feature": "F038",
+  "next_action": "F038 IN_PROGRESS (run 18): cli foundation commands. PLAN: read TASK.md CLI section + core adapter/tree/ops/policy APIs; clap 4 derive skeleton in rasterweave-cli; commands: info/sniff (registry + confidence ladder), tree (--json), hex range dump, get field by path, export bytes; global --mode/--recalc/--json; never overwrite input without explicit flag; CLI smoke tests on generated fixtures; own gate at end.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -447,8 +447,8 @@
     {
       "id": "F037",
       "name": "jpeg: DCT coefficient + pixel editing, re-encode",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 37,
       "tier": 1,
       "depends_on": [
@@ -459,7 +459,7 @@
     {
       "id": "F038",
       "name": "cli: foundation commands",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 38,
       "tier": 1,

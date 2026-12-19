@@ -2,7 +2,7 @@
 
 Planned code: `crates/rasterweave-formats/src/jp2/{parse,fields}.rs` (F070–F072).
 Spec: ISO/IEC 15444-1 (paywalled; overview S20).
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

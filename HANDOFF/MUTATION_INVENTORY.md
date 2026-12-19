@@ -1,8 +1,8 @@
 # MUTATION_INVENTORY — index
 
-Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈︈︈︈︈︈︈︈ `core.md` = format-independent).
-Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪‪‪ never replace entries.‎‎‎‎
-Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈︈︈︈︈︈︈︈ No product code exists yet.︇︇︇︇︇︇︇︇︇︇
+Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈︈︈︈︈︈︈︈︈ `core.md` = format-independent).
+Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪‪‪‪ never replace entries.‎‎‎‎‎
+Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈︈︈︈︈︈︈︈︈ No product code exists yet.︇︇︇︇︇︇︇︇︇︇︇
 
 ## Categories (TASK.md 3.2)
 
@@ -37,7 +37,7 @@ Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠ all 
 |---|---|---|---|---|---|
 | [core](INVENTORY/core.md) | 33 | 4 | 15 | 0 | 52 |
 | [png](INVENTORY/png.md) | 55 | 2 | 1 | 0 | 58 |
-| [jpeg](INVENTORY/jpeg.md) | 25 | 9 | 4 | 1 | 39 |
+| [jpeg](INVENTORY/jpeg.md) | 28 | 9 | 1 | 1 | 39 |
 | [gif](INVENTORY/gif.md) | 28 | 0 | 1 | 1 | 30 |
 | [bmp](INVENTORY/bmp.md) | 26 | 0 | 0 | 1 | 27 |
 | [tiff](INVENTORY/tiff.md) (incl. EXIF) | 0 | 0 | 42 | 0 | 42 |
@@ -48,6 +48,6 @@ Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠ all 
 | [jp2](INVENTORY/jp2.md) | 0 | 0 | 26 | 0 | 26 |
 | [jbig2](INVENTORY/jbig2.md) | 0 | 0 | 24 | 0 | 24 |
 | [extras](INVENTORY/extras.md) (TGA/PNM/QOI/HDR/PSD/DDS/EXR) | 0 | 0 | 32 | 0 | 32 |
-| **Total** | **140** | **18** | **276** | **3** | **437** |
+| **Total** | **143** | **18** | **273** | **3** | **437** |
 
 Feature mapping: STATE.json F002–F089 (89 features; 3 optional: F080 EXR, F088 proptest, F089 differential).

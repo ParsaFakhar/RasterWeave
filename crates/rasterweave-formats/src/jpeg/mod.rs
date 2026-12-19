@@ -24,13 +24,15 @@
 //! stuffing-aware scan inspection, raw/logical scan access, bit edits and
 //! restart-marker manipulation; metadata features F034/F052–F054,
 //! progressive structures F035, tolerant baseline decode + preview F036
-//! (`decode`), coefficient/pixel editing F037.
+//! (`decode`), coefficient editing F037 (`coefficients`), pixel-sample
+//! editing + explicit re-encode F037 (`pixels`).
 
 pub mod coefficients;
 pub mod decode;
 pub mod edit;
 pub mod metadata;
 pub mod parse;
+pub mod pixels;
 pub mod policy;
 pub mod progressive;
 pub mod scans;

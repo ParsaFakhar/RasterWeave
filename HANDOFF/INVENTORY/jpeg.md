@@ -1,19 +1,29 @@
 # INVENTORY — JPEG (JFIF/EXIF, baseline/progressive/arithmetic)
 
-Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,decode,fixture}.rs`
-(F031 parse + F032 editing + F033 scan access + F036 baseline decode done); coefficient/pixel editing pending (F037).
+Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,decode,coefficients,pixels,fixture}.rs`
+(F031 parse + F032 editing + F033 scan access + F036 baseline decode + F037 coefficient/pixel editing done).︄
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
-Ops legend: see core.md. Status at Run 17 (2026-12-20): F036 landed —
+Ops legend: see core.‬md.︄ Status at Run 18 (2026-12-20): F037 landed — `jpeg/coefficients.rs` (J32:
+per-block RAW DCT inspection with scan/component/block addressing;
+coefficient/block edits re-entropy-code the whole owning scan with the
+document's own DHT/DQT/geometry/restart interval; incomplete scans and
+missing table symbols refused) and `jpeg/pixels.rs` (J33/J34: full-res RGBA
+inspection; set_pixels region edit re-transforms only intersecting blocks,︆
+untouched blocks keep exact RAW coefficients and untouched scans stay
+byte-identical, one undoable transaction;⁯ explicit reencode with
+quality/Annex-K-scaled-or-custom quant tables/S444-S422-S420 sampling/restart
+interval, Annex K Huffman tables,︈ coding-region splice preserving
+APPn/COM/trailing bytes, Preserve re-parse+order+scan gate).﻿ F036 (run 17) —
 `jpeg/decode.rs` tolerant baseline Huffman decode: self-contained marker walk
-(consistency with the structural scan map proven by test), DHT/DQT/SOF/SOS,
+(consistency with the structural scan map proven by test),⁭ DHT/DQT/SOF/SOS,
 dequant → float separable 8×8 IDCT with DC shortcut → nearest/box upsample →
-JFIF/Adobe/grayscale color transforms; planes pre-filled mid-gray so damaged
-scans render partially with jpeg.decode.* issues; power-of-two preview
-downscale inside F013 PreviewLimits; progressive/arithmetic/lossless/
-hierarchical/12-bit → explicit named Unsupported; zune-jpeg differential
-oracle (OPT oracle-jpeg, ±2/px on 5 fixture cases). 87 jpeg tests (F031 parse
-+ F032 editing + F033 scan access + F034 metadata + F035 scan script +
-F036 decode; 88 with oracle-jpeg).
+JFIF/Adobe/grayscale color transforms;﻿ planes pre-filled mid-gray so damaged
+scans render partially with jpeg.︅decode.⁤* issues;⁢ power-of-two preview
+downscale inside F013 PreviewLimits;⁠ progressive/arithmetic/lossless/
+hierarchical/12-bit → explicit named Unsupported;︌ zune-jpeg differential
+oracle (OPT oracle-jpeg, ±2/px on 5 fixture cases).⁪ 113 jpeg tests (F031 parse + F032 editing + F033 scan access + F034 metadata
++ F035 scan script + F036 decode + F037 coefficients/pixels; 114 with
+oracle-jpeg).
 PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
@@ -49,9 +59,9 @@ PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 | J29 | M | Progressive scan ordering | G.1 dependency audits: DC before AC per component, increasing non-overlapping AC bands, refinement chains (Ah = previous Al, Al = Ah-1), AC scans non-interleaved, baseline/sequential parameter constraints, per-component coverage (missing DC = error, uncoded AC = warning) (F035) | I R S V | IMPLEMENTED |
 | J30 | G | Lossless SOF3 predictors | SOF3/7/11/15 classified as lossless; Ss carries the predictor and is validated as 1..=7 with Se=Ah=Al=0; lossless frames skip the DQT requirement (F035) | I R S V | IMPLEMENTED |
 | J31 | I | Arithmetic-coded scans | preserved opaque like every scan; scan access works on the opaque bytes (F033); DAC table references checked instead of DHT for arithmetic frames (F035); F036 preview reports arithmetic frames as jpeg.decode.unsupported — arithmetic decode deferred (D010/D034) | I R S | PARTIAL |
-| J32 | H/J | DCT coefficients | own entropy decode -> coefficient edit (F037) | I R S | UNIMPLEMENTED |
-| J33 | J | Pixel samples | decode -> explicit re-encode (F037) | I R S | UNIMPLEMENTED |
-| J34 | G | Re-encode params | quality/tables/sampling explicit (F037) | S | UNIMPLEMENTED |
+| J32 | H/J | DCT coefficients | capturing decode exposes every block's RAW (pre-dequant) coefficients in natural order, addressed by scan ordinal + component id + block grid (coefficients.rs); set_coefficient/set_block_coefficients re-entropy-code the whole owning scan with the document's own DHT tables, geometry and restart interval (DC prediction forbids single-block byte patches); incomplete scans, missing table symbols and out-of-range values refused without changes; untouched scans byte-identical; one undoable op via replace_scan_raw (F037, D036) | I R S | IMPLEMENTED |
+| J33 | J | Pixel samples | full-resolution RGBA inspection (lenient: partial + issues); set_pixels writes a region with the document's own tables/geometry — only intersecting blocks re-transformed (float FDCT, exact inverse of the decoder IDCT, + own DQT), untouched blocks keep exact RAW coefficients, untouched scans byte-identical, one undoable transaction, Preserve scan validation; explicit reencode replaces only the coding region, APPn/COM/trailing byte-preserved; YCCK/CMYK refused by name (pixels.rs, F037, D036) | I R S | IMPLEMENTED |
+| J34 | G | Re-encode params | ReencodeParams explicit: quality 1..=100 scaling Annex K tables (libjpeg formula) or custom 8-bit quant tables (natural order, 1..=255 validated); sampling S444/S422/S420 (grayscale ignores); restart interval; Annex K.3.3 default Huffman tables; never implicit — byte/field/metadata/coefficient edits never re-encode pixels (F037, D036) | S | IMPLEMENTED |
 | J35 | O | EXIF thumbnail (IFD1) | extract/replace/edit via F052 | I R S N D | UNIMPLEMENTED |
 | J36 | U | Malformed variants | bad lengths/counts/tables/truncation -> issues + malformed nodes; every-truncation + garbage totality (F031) | I V | IMPLEMENTED |
 | J37 | B | Round-trip fixture | generated baseline/progressive/metadata/restart/hierarchical fixtures; serialize(parse(b))==b (F031) | X | IMPLEMENTED |
