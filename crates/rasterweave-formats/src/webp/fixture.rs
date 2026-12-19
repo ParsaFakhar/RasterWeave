@@ -78,20 +78,16 @@ impl BoolWriter {
             self.range = split;
         }
         while self.range < 128 {
+            self.shl1();
             self.range <<= 1;
             self.shifts += 1;
         }
     }
 
+    /// low += v (small integer at the least-significant end).
     fn add_low(&mut self, v: u32) {
-        let byte_off = (self.shifts / 8) as usize;
-        let bit_off = self.shifts % 8;
-        let mut carry = u64::from(v) << bit_off;
-        let need = byte_off + 3;
-        if self.low.len() < need {
-            self.low.resize(need, 0);
-        }
-        let mut i = byte_off;
+        let mut carry = u64::from(v);
+        let mut i = 0;
         while carry != 0 {
             if i == self.low.len() {
                 self.low.push(0);
@@ -100,6 +96,19 @@ impl BoolWriter {
             self.low[i] = s as u8;
             carry = (carry >> 8) + (s >> 8);
             i += 1;
+        }
+    }
+
+    /// low <<= 1 across the little-endian byte vector (u16 math — no debug overflow).
+    fn shl1(&mut self) {
+        let mut carry = 0u8;
+        for b in self.low.iter_mut() {
+            let v = (u16::from(*b) << 1) | u16::from(carry);
+            carry = (v >> 8) as u8;
+            *b = v as u8;
+        }
+        if carry != 0 {
+            self.low.push(carry);
         }
     }
 
@@ -124,16 +133,28 @@ impl BoolWriter {
         }
     }
 
-    /// Any value in [low, low+range) decodes identically; emit `low`
-    /// MSB-first at precision 8+shifts, plus two zero pad bytes so the
-    /// decoder's lazy byte loads never run past the buffer.
+    /// Any value in [low, low+range) decodes identically. The stream is
+    /// the FRACTION low / 2^(8+shifts): LEFT-align low within `total`
+    /// bytes, emit MSB-first, plus two zero pad bytes so the decoder's
+    /// lazy byte loads never run past the buffer.
     pub fn finish(self) -> Vec<u8> {
         let total = ((8 + self.shifts + 7) / 8) as usize;
-        assert!(self.low.len() <= total || self.low[total..].iter().all(|&b| b == 0), "low exceeds precision");
-        let mut out = vec![0u8; total + 2];
-        for (i, &b) in self.low.iter().enumerate().take(total) {
-            out[total - 1 - i] = b;
+        let pad = (8 - self.shifts % 8) % 8;
+        let mut x = self.low.clone();
+        if pad > 0 {
+            let mut carry = 0u8;
+            for b in x.iter_mut() {
+                let v = (u16::from(*b) << pad) | u16::from(carry);
+                carry = (v >> 8) as u8;
+                *b = v as u8;
+            }
+            if carry != 0 {
+                x.push(carry);
+            }
         }
+        x.resize(total, 0);
+        let mut out: Vec<u8> = x.into_iter().rev().collect();
+        out.extend_from_slice(&[0, 0]);
         out
     }
 }
@@ -206,8 +227,9 @@ pub fn vp8_data_segmented() -> Vec<u8> {
     }, 24, 4, 4)
 }
 
-/// VP8 keyframe with four token partitions (sizes 4, 6, 8); the uint24 LE
-/// size table occupies the last 9 bytes of the 24-byte partition 0.
+/// VP8 keyframe with four coefficient partitions (sizes 4, 6, 8 plus a
+/// 5-byte remainder). Per RFC 6386 §3/§9.5 the uint24 LE size table
+/// (3 x 3 bytes) sits right AFTER the 15-byte partition 0.
 pub fn vp8_data_multipart() -> Vec<u8> {
     let mut bw = BoolWriter::new();
     bw.put(0, 128); bw.put(0, 128);
@@ -221,19 +243,20 @@ pub fn vp8_data_multipart() -> Vec<u8> {
     let mut p0 = bw.finish();
     assert!(p0.len() <= 15, "multipart header too long");
     p0.resize(15, 0);
-    for s in [4u32, 6, 8] {
-        p0.extend_from_slice(&s.to_le_bytes()[..3]);
-    }
-    let tag: u32 = (1 << 4) | (24 << 5);
+    let tag: u32 = (1 << 4) | (15 << 5);
     let mut v = Vec::new();
     v.extend_from_slice(&tag.to_le_bytes()[..3]);
     v.extend_from_slice(&[0x9d, 0x01, 0x2a]);
     v.extend_from_slice(&4u16.to_le_bytes());
     v.extend_from_slice(&4u16.to_le_bytes());
     v.extend_from_slice(&p0);
+    for s in [4u32, 6, 8] {
+        v.extend_from_slice(&s.to_le_bytes()[..3]);
+    }
     v.extend_from_slice(&[1u8; 4]);
     v.extend_from_slice(&[2u8; 6]);
     v.extend_from_slice(&[3u8; 8]);
+    v.extend_from_slice(&[4u8; 5]);
     v
 }
 

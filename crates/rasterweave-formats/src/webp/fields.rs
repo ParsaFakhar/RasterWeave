@@ -34,7 +34,7 @@
 
 use rasterweave_core::limits::Limits;
 use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
-use rasterweave_core::tree::{FieldValue, NodeId, NodeKind, PathTarget, Span, StructureTree};
+use rasterweave_core::tree::{FieldValue, Node, NodeId, NodeKind, PathTarget, Span, StructureTree};
 use rasterweave_core::validation::{Severity, ValidityMode};
 
 use super::parse::{order_issues, parse_webp};
@@ -125,7 +125,10 @@ pub fn validate_op(editor: &Editor, op: &MutationOp) -> Result<(), MutationError
             labels.insert(*to, moved);
             target.clone()
         }
-        MutationOp::SetField { target, value } => return vp8l_field_gate(tree, target, value),
+        MutationOp::SetField { target, value } => {
+            vp8l_field_gate(tree, target, value)?;
+            return vp8_field_gate(tree, target, value);
+        }
         _ => return Ok(()),
     };
     let types: Vec<String> = labels.into_iter().filter(|l| is_fourcc(l)).collect();
@@ -328,10 +331,17 @@ fn apply_structural(editor: &mut Editor, op: &MutationOp) -> Result<OpOutcome, M
 /// Minimum payload size a chunk must keep in Preserve mode so its typed
 /// header fields stay inside the payload. ALPH's `data` node excludes the
 /// 1-byte header; ANMF frame data excludes the 16-byte frame header.
-fn preserve_min_payload(chunk_label: &str) -> u64 {
-    match chunk_label {
+/// VP8 keyframes keep the 10-byte uncompressed header; interframes only
+/// the 3-byte frame tag (F045).
+fn preserve_min_payload(chunk: &Node) -> u64 {
+    match chunk.label.as_str() {
         "VP8X" => 10,
         "ANIM" => 6,
+        "VP8 " => {
+            let keyframe = chunk.fields.iter().find(|f| f.name == "frame_type")
+                .and_then(|f| f.value.as_u64()) == Some(0);
+            if keyframe { 10 } else { 3 }
+        }
         _ => 0,
     }
 }
@@ -345,12 +355,24 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
     if node.kind != NodeKind::Payload || !matches!(node.label.as_str(), "data" | "lz77") {
         return Ok(None);
     }
-    let Some(pid) = node.parent else { return Ok(None) };
-    let Some(chunk) = tree.node(pid) else { return Ok(None) };
-    if chunk.kind != NodeKind::Structure || chunk.flags.malformed {
-        return Ok(None);
+    // Walk UP through Structure ancestors to the nearest enclosing chunk
+    // (a node carrying a 4-byte `chunk_size` field). VP8 partition data is
+    // nested under partition[i], not directly under the VP8 chunk (F045).
+    let mut cur = node.parent;
+    let mut enclosing = None;
+    while let Some(id) = cur {
+        let Some(n) = tree.node(id) else { break };
+        if n.kind != NodeKind::Structure || n.flags.malformed {
+            break;
+        }
+        if let Some(ci) = n.fields.iter().position(|f| f.name == "chunk_size" && f.span.len == 4) {
+            enclosing = Some((id, ci));
+            break;
+        }
+        cur = n.parent;
     }
-    let Some(ci) = chunk.fields.iter().position(|f| f.name == "chunk_size") else { return Ok(None) };
+    let Some((pid, ci)) = enclosing else { return Ok(None) };
+    let Some(chunk) = tree.node(pid) else { return Ok(None) };
     let Some(size_path) = tree.field_path(pid, ci) else { return Ok(None) };
     let payload = node.span;
     let pad_present = chunk.fields.iter().any(|f| f.name == "pad");
@@ -372,7 +394,7 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
         return Ok(Some(out));
     }
 
-    if new_total < preserve_min_payload(&chunk.label) {
+    if new_total < preserve_min_payload(chunk) {
         return Err(MutationError::UnsupportedValue {
             target: target.into(),
             what: "payload would shrink below the chunk's typed header in Preserve mode",
@@ -510,11 +532,139 @@ fn vp8l_dims_edit(editor: &mut Editor, target: &str, value: &FieldValue) -> Resu
     Ok(Some(out))
 }
 
-/// The adapter hook (F043): payload-resize lowering first, then ordering
-/// validation; Preserve-mode container structural edits are applied with
+/// Preserve-mode gate for VP8 lossy bitstream fields (F045). Raw frame-tag
+/// and keyframe-header fields are structurally safe within their value
+/// ranges; `frame_type` switches the whole layout and the start code is a
+/// format constant. Bool-coded header fields are refused in EVERY mode by
+/// `vp8_bool_field_refusal` before this gate runs.
+fn vp8_field_gate(tree: &StructureTree, target: &str, value: &FieldValue) -> Result<(), MutationError> {
+    let Some(PathTarget::Field(nid, fi)) = tree.resolve_path(target) else { return Ok(()) };
+    let Some(node) = tree.node(nid) else { return Ok(()) };
+    let Some(field) = node.fields.get(fi) else { return Ok(()) };
+    let mut cur = Some(nid);
+    let mut chunk = None;
+    while let Some(id) = cur {
+        let Some(n) = tree.node(id) else { break };
+        if n.label == "VP8 " && n.kind == NodeKind::Structure {
+            chunk = Some(id);
+            break;
+        }
+        cur = n.parent;
+    }
+    let Some(chunk_id) = chunk else { return Ok(()) };
+    let refuse = |what: &'static str| MutationError::UnsupportedValue { target: target.into(), what };
+    if nid != chunk_id {
+        return Err(refuse("VP8 partition/header fields are read-only interpretations (F045); edit the partition payload raw"));
+    }
+    match field.name.as_str() {
+        "frame_type" => Err(refuse("changing frame_type switches the whole VP8 layout (keyframe vs interframe)")),
+        "start_code" if matches!(value, FieldValue::Bytes(b) if b.as_slice() == [0x9d, 0x01, 0x2a]) => Ok(()),
+        "start_code" => Err(refuse("the VP8 keyframe start code must stay 9D 01 2A in Preserve mode")),
+        "version" if value.as_u64().is_some_and(|v| v <= 3) => Ok(()),
+        "version" => Err(refuse("the VP8 version must stay <= 3 in Preserve mode")),
+        "show_frame" | "horizontal_scale" | "vertical_scale" | "first_partition_size" => Ok(()),
+        "width" | "height" if value.as_u64().is_some_and(|v| v >= 1) => Ok(()),
+        "width" | "height" => Err(refuse("VP8 dimensions must be >= 1 in Preserve mode")),
+        n if n.starts_with("partition_size_") => Ok(()),
+        _ => Err(refuse("this VP8 bitstream field is not structurally safe to edit (F045)")),
+    }
+}
+
+/// Bool-coded VP8 header fields (F045) have no byte-addressable bit
+/// positions: writing one means re-arithmetically coding the whole first
+/// partition. Typed `SetField` on them is refused in EVERY mode (named
+/// Unsupported, J31 precedent); raw ops on the partition payload remain
+/// available in all modes.
+fn vp8_bool_field_refusal(editor: &Editor, op: &MutationOp) -> Result<(), MutationError> {
+    let MutationOp::SetField { target, .. } = op else { return Ok(()) };
+    let Some(tree) = editor.tree() else { return Ok(()) };
+    let Some(PathTarget::Field(nid, _)) = tree.resolve_path(target) else { return Ok(()) };
+    let Some(node) = tree.node(nid) else { return Ok(()) };
+    if node.label != "header" || node.kind != NodeKind::Structure {
+        return Ok(());
+    }
+    let mut cur = node.parent;
+    while let Some(id) = cur {
+        let Some(n) = tree.node(id) else { break };
+        if n.label == "VP8 " && n.kind == NodeKind::Structure {
+            return Err(MutationError::UnsupportedValue {
+                target: target.clone(),
+                what: "VP8 header fields are bool-coded with no byte-addressable encoding; edit the partition payload raw",
+            });
+        }
+        cur = n.parent;
+    }
+    Ok(())
+}
+
+/// Lower `SetField` on a VP8 keyframe dimension: the 14-bit LE run crosses
+/// two bytes (scale lives in the top 2 bits), beyond the generic
+/// single-byte Bits encoder (D047). Read-modify-write of just the two
+/// touched payload bytes keeps the scale intact, then resync (D015).
+fn vp8_dims_edit(editor: &mut Editor, target: &str, value: &FieldValue) -> Result<Option<OpOutcome>, MutationError> {
+    let (at, expected) = {
+        let Some(tree) = editor.tree() else { return Ok(None) };
+        let Some(PathTarget::Field(nid, fi)) = tree.resolve_path(target) else { return Ok(None) };
+        let Some(node) = tree.node(nid) else { return Ok(None) };
+        if node.label != "VP8 " || node.kind != NodeKind::Structure || node.flags.malformed {
+            return Ok(None);
+        }
+        let Some(field) = node.fields.get(fi) else { return Ok(None) };
+        let off = match field.name.as_str() {
+            "width" => 6u64,
+            "height" => 8,
+            _ => return Ok(None),
+        };
+        (node.span.start + 8 + off, field.value.ty())
+    };
+    let raw = value.as_u64().ok_or(MutationError::ValueTypeMismatch { target: target.into(), expected, got: value.ty() })?;
+    if raw > 0x3FFF {
+        return Err(MutationError::ValueOutOfRange { target: target.into(), value: raw, max: 0x3FFF });
+    }
+    let pair = editor.read_range(at, at + 2)?;
+    let old = u16::from_le_bytes([pair[0], pair[1]]);
+    let v = (old & 0xC000) | raw as u16;
+    let out = editor.apply(&MutationOp::RawReplace { range: Span::new(at, 2), bytes: v.to_le_bytes().to_vec() })?;
+    resync(editor)?;
+    Ok(Some(out))
+}
+
+/// Lower `SetField` on `first_partition_size`: the 19-bit run occupies the
+/// top bits of the 3-byte frame tag; RMW keeps frame_type/version/
+/// show_frame (the low 5 bits) intact. Cross-byte, so adapter lowering.
+fn vp8_first_part_size_edit(editor: &mut Editor, target: &str, value: &FieldValue) -> Result<Option<OpOutcome>, MutationError> {
+    let (at, expected) = {
+        let Some(tree) = editor.tree() else { return Ok(None) };
+        let Some(PathTarget::Field(nid, fi)) = tree.resolve_path(target) else { return Ok(None) };
+        let Some(node) = tree.node(nid) else { return Ok(None) };
+        if node.label != "VP8 " || node.kind != NodeKind::Structure || node.flags.malformed {
+            return Ok(None);
+        }
+        let Some(field) = node.fields.get(fi) else { return Ok(None) };
+        if field.name != "first_partition_size" {
+            return Ok(None);
+        }
+        (node.span.start + 8, field.value.ty())
+    };
+    let raw = value.as_u64().ok_or(MutationError::ValueTypeMismatch { target: target.into(), expected, got: value.ty() })?;
+    if raw > 0x7FFFF {
+        return Err(MutationError::ValueOutOfRange { target: target.into(), value: raw, max: 0x7FFFF });
+    }
+    let tag = editor.read_range(at, at + 3)?;
+    let old = u32::from(tag[0]) | (u32::from(tag[1]) << 8) | (u32::from(tag[2]) << 16);
+    let v = (old & 0x1F) | ((raw as u32) << 5);
+    let out = editor.apply(&MutationOp::RawReplace { range: Span::new(at, 3), bytes: v.to_le_bytes()[..3].to_vec() })?;
+    resync(editor)?;
+    Ok(Some(out))
+}
+
+/// The adapter hook (F043/F045): all-mode bool-field refusal, then
+/// payload-resize lowering, then ordering validation and cross-byte field
+/// lowering; Preserve-mode container structural edits are applied with
 /// their size fixups here, everything else is left to the generic engine
 /// (`Ok(None)`).
 pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
+    vp8_bool_field_refusal(editor, op)?;
     if let MutationOp::SetField { target, value: FieldValue::Bytes(data) } = op {
         if let Some(out) = payload_edit(editor, target, data)? {
             return Ok(Some(out));
@@ -523,6 +673,12 @@ pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<
     validate_op(editor, op)?;
     if let MutationOp::SetField { target, value } = op {
         if let Some(out) = vp8l_dims_edit(editor, target, value)? {
+            return Ok(Some(out));
+        }
+        if let Some(out) = vp8_dims_edit(editor, target, value)? {
+            return Ok(Some(out));
+        }
+        if let Some(out) = vp8_first_part_size_edit(editor, target, value)? {
             return Ok(Some(out));
         }
     }
@@ -547,7 +703,7 @@ pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::webp::fixture::{animated, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8l_data, vp8l_transforms, with_unknown_and_trailing};
+    use crate::webp::fixture::{animated, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8_data, vp8_data_multipart, vp8l_data, vp8l_transforms, with_unknown_and_trailing};
     use crate::webp::parse::WebpAdapter;
     use rasterweave_core::adapter::FormatAdapter;
     use rasterweave_core::validation::{RecalcPolicy, ValidationStatus};
@@ -878,5 +1034,108 @@ mod tests {
         let out = reparse(&mut ed);
         assert!(out.issues.iter().all(|i| i.severity != Severity::Error), "{:?}", out.issues);
         assert!(out.tree.resolve_path("webp/VP8L[0]/huffman[0]").is_some());
+    }
+
+    #[test]
+    fn vp8_dims_set_changes_only_touched_bytes() {
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        // Scale first (generic single-byte Bits), then the cross-byte width:
+        // the RMW must keep the scale bits in the shared second byte.
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/horizontal_scale".into(), value: FieldValue::U64(2) }).unwrap();
+        let before = ed.materialize().unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/width".into(), value: FieldValue::U64(3) }).unwrap();
+        let after = ed.materialize().unwrap();
+        assert_eq!(after.len(), bytes.len());
+        let diff: Vec<usize> = (0..before.len()).filter(|&i| before[i] != after[i]).collect();
+        // width run = payload bytes 6..8 -> file offsets 26..28
+        assert!(!diff.is_empty() && diff.iter().all(|&i| (26..28).contains(&i)), "{diff:?}");
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/width"), 3);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/horizontal_scale"), 2);
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+    }
+
+    #[test]
+    fn vp8_first_partition_size_set_keeps_low_tag_bits() {
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/first_partition_size".into(), value: FieldValue::U64(12) }).unwrap();
+        let after = ed.materialize().unwrap();
+        assert_eq!(after.len(), bytes.len());
+        let diff: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != after[i]).collect();
+        assert!(!diff.is_empty() && diff.iter().all(|&i| (20..23).contains(&i)), "{diff:?}");
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/first_partition_size"), 12);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/frame_type"), 0);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/show_frame"), 1);
+        // The 4 bytes freed from partition 0 become coefficient data.
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+    }
+
+    #[test]
+    fn vp8_generic_tag_fields_and_uint24_partition_size() {
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/version".into(), value: FieldValue::U64(1) }).unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/show_frame".into(), value: FieldValue::U64(0) }).unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/vertical_scale".into(), value: FieldValue::U64(1) }).unwrap();
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/version"), 1);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/show_frame"), 0);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/vertical_scale"), 1);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/frame_type"), 0);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/height"), 2);
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data_multipart()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/partition_size_1".into(), value: FieldValue::U64(5) }).unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/partition_size_1"), 5);
+        let PathTarget::Node(n) = out.tree.resolve_path("webp/VP8 [0]/partition[1]").unwrap() else { panic!("partition[1]") };
+        assert_eq!(out.tree.node(n).unwrap().span.len, 5);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+    }
+
+    #[test]
+    fn vp8_preserve_refusals() {
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        assert!(matches!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/frame_type".into(), value: FieldValue::U64(1) }).unwrap_err(), MutationError::UnsupportedValue { .. }));
+        assert!(matches!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/start_code".into(), value: FieldValue::Bytes(vec![1, 2, 3]) }).unwrap_err(), MutationError::UnsupportedValue { .. }));
+        assert!(matches!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/width".into(), value: FieldValue::U64(0) }).unwrap_err(), MutationError::UnsupportedValue { .. }));
+        assert!(matches!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/version".into(), value: FieldValue::U64(5) }).unwrap_err(), MutationError::UnsupportedValue { .. }));
+        // Whole-payload shrink below the 10-byte keyframe header: refused.
+        assert!(matches!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/data".into(), value: FieldValue::Bytes(vec![0; 9]) }).unwrap_err(), MutationError::UnsupportedValue { .. }));
+        assert_eq!(ed.materialize().unwrap(), bytes);
+    }
+
+    #[test]
+    fn vp8_bool_fields_refused_in_every_mode() {
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data()));
+        let h = "webp/VP8 [0]/partition[0]/header/loop_filter_level";
+        for mode in [ValidityMode::Preserve, ValidityMode::Structural, ValidityMode::Raw] {
+            let mut ed = editor_for(&bytes, mode);
+            let err = apply(&mut ed, &MutationOp::SetField { target: h.into(), value: FieldValue::U64(9) }).unwrap_err();
+            assert!(matches!(err, MutationError::UnsupportedValue { .. }), "{mode:?}: {err:?}");
+            assert_eq!(ed.materialize().unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn vp8_partition_payload_resize_rebuilds_chunk_and_riff() {
+        let bytes = riff(&chunk(b"VP8 ", &vp8_data_multipart()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        let before = ed.materialize().unwrap();
+        // partition[1] data: 4 -> 6 bytes; the prefix arithmetic spans the
+        // whole VP8 payload (header + p0 + size table + other partitions).
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/partition[1]/data".into(), value: FieldValue::Bytes(vec![9; 6]) }).unwrap();
+        let after = ed.materialize().unwrap();
+        assert_eq!(after.len(), before.len() + 2);
+        assert_eq!(field_u64(&ed, "webp/VP8 [0]/chunk_size"), 59);
+        // Keep the declared size consistent with the new layout.
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8 [0]/partition_size_1".into(), value: FieldValue::U64(6) }).unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        let PathTarget::Node(n) = out.tree.resolve_path("webp/VP8 [0]/partition[1]").unwrap() else { panic!("partition[1]") };
+        assert_eq!(out.tree.node(n).unwrap().span.len, 6);
     }
 }

@@ -1,8 +1,8 @@
 {
- "run": 25,
+ "run": 26,
  "phase": "IMPLEMENTATION",
- "current_feature": "F045",
- "next_action": "F045 IN_PROGRESS (run 25): layout VERIFIED against RFC 6386 (S16 Annex A 19.1/19.2 + 20.2 reference bool decoder). Frame tag LE24: bit0 frame_type (0=key), 1-3 version, 4 show_frame, 5-23 first_part_size; keyframe: 9D 01 2A + 2x LE16 (scale<<14 | dim14). Bool header order: color_space/clamping (key only); segment (enabled, update_map, update_data, mode, 4x quant flag+L7+sign, 4x lf flag+L6+sign, THEN 3x tree-prob flag+L8); filter_type L1 + level L6 + sharpness L3; lf_adj (enable, update, 4 ref + 4 mode flag+L6+sign); log2_partitions L2; y_ac_qi L7 + 5 deltas (flag+L4+sign: y_dc, y2_dc, y2_ac, uv_dc, uv_ac); refresh_entropy_probs (key) / inter refresh+copy+sign_bias+refresh_last; STOP before token_prob_update (needs 1056-entry context prob table -> F046). Partition sizes: raw LE24 x(n-1) at END of partition 0; last partition = remainder. Sign bit ALWAYS read after magnitude (bool_get_int). BoolReader = reference left-aligned: value<2^16, window=value>>8, split=1+((range-1)*prob)>>8, renorm while range<128 (value<<=1, byte load every 8 shifts), init reads 2 bytes. PLAN: vp8.rs attach_vp8 — chunk fields (frame tag Bits, start_code Bytes, width/height Bits14 span2, scales Bits2 span1 shift6, partition_size_i U32 span3 LE); partition[i] Structure + data Payload children; partition[0]/header Structure carrying bool fields with byte-rounded consumed spans (approximate, documented). BoolWriter fixture: big-int low + range, finish = ceil((8+shifts)/8) BE bytes + 2 zero pad. fields.rs: ALL-MODE refusal of SetField on bool-coded header fields (named Unsupported, J31 precedent); Preserve vp8_field_gate (frame_type + start_code locked, version<=3, dims>=1); vp8_dims_edit + vp8_first_part_size_edit RMW lowering (generic Bits encoder single-byte only); payload_edit walks up to enclosing chunk (partition data resize rebuilds chunk_size+RIFF); preserve_min_payload takes chunk node: VP8 keyframe 10 / inter 3. parse.rs dispatch 'VP8 ' >= 3. Tests: bool round-trip, keyframe/segmented/multipart/inter fields, every truncation cut, bad start code/dims/version/layout audits, typed edits + refusals; then ONE gate; records D049 (D048 taken by drift entry) + TEST_PLAN Run 25 + FORMAT_MATRIX + INVENTORY W08-W12 + STATE; commit.",
+ "current_feature": "F046",
+ "next_action": "F046 — webp: lenient decode + pixel editing (depends F044/F045/F013, all DONE). Per the feature description: own tolerant VP8L decoder FIRST (inverse transforms + the five prefix codes — vp8l.rs already parses the full structure; new webp/decode.rs; LZ77 distance/copy validity + color cache + meta-prefix groups are decode concerns, D047); VP8 lossy via the image-webp 0.2.5 oracle initially with the limitation recorded (oracles are NON-default features — follow the oracle-jpeg/zune-jpeg precedent); ALPH alpha combine; pixel edits + explicit re-encode path. Session start: read the TASK.md decode/preview sections + ARCHITECTURE.md decoder/preview strategy + the png/jpeg decode precedent (crates/rasterweave-formats/src/{png,jpeg}/decode.rs, PreviewLimits, oracle feature gating in Cargo.toml) and the FORMAT_MATRIX decode/preview cells; then set F046 IN_PROGRESS + checkpoint commit and implement. Gate baseline: 590 = 108 core + 428 formats + 54 cli, zero warnings. F045 closed this run (D050): VP8 structure + editing landed, partition-size table layout corrected to RFC 6386 §3/§9.5 + libwebp (right AFTER partition 0, n coefficient partitions, last = remainder).",
  "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
  "features": [
   {
@@ -554,8 +554,8 @@
   {
    "id": "F045",
    "name": "webp: VP8 lossy bitstream access",
-   "status": "IN_PROGRESS",
-   "passes": false,
+   "status": "DONE",
+   "passes": true,
    "priority": 45,
    "tier": 2,
    "depends_on": [

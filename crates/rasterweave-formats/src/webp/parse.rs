@@ -463,7 +463,9 @@ mod tests {
     fn roundtrip_simple_formats_valid() {
         let out = roundtrip(&simple_lossy());
         assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
-        assert_eq!(out.tree.node_count(), 4); // root + header + chunk + data
+        // F045: the VP8 payload gains partition[0] + header + its data node
+        // and the single coefficient partition[1] + data (log2 = 0).
+        assert_eq!(out.tree.node_count(), 9); // root + header + chunk + data + 5 vp8 nodes
         let out = roundtrip(&simple_lossless());
         assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
         // F044: the VP8L payload gains huffman[0] + lz77 beside the opaque data node.

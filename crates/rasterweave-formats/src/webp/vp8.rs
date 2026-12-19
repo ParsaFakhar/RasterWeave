@@ -9,10 +9,12 @@
 //! - keyframe uncompressed header: `start_code` (9D 01 2A), `width` /
 //!   `height` (14-bit cross-byte runs), `horizontal_scale` /
 //!   `vertical_scale` (2 bits each);
-//! - `partition[i]` nodes — one per token partition — each with an opaque
-//!   `data` payload child; `partition_size_1..7` fields (raw uint24 LE)
-//!   live at the END of partition 0 (RFC 6386 §9.5); the last partition
-//!   is the remainder;
+//! - `partition[0]` is the first (header/prediction) partition;
+//!   `partition[1..=n]` are the n = 1<<log2 coefficient partitions, each
+//!   with an opaque `data` payload child. For n > 1 the first n-1 sizes
+//!   (`partition_size_1..7`, raw uint24 LE) sit right AFTER partition 0
+//!   (RFC 6386 §3/§9.5; libwebp `ParsePartitions`); the last coefficient
+//!   partition is the remainder;
 //! - `partition[0]/header`: the bool-coded frame header interpreted
 //!   through RFC 6386 Annex A §19.2 up to `refresh_entropy_probs` /
 //!   the interframe reference flags — color space, segmentation (map /
@@ -385,30 +387,33 @@ pub(crate) fn attach_vp8(
         return;
     };
 
-    // Token partition layout (§9.5): n-1 raw uint24 LE sizes at the END of
-    // partition 0; the last partition is the remainder of the payload.
+    // Token partition layout (RFC 6386 §3/§9.5; libwebp ParsePartitions):
+    // n = 1<<log2 COEFFICIENT partitions follow partition 0. For n > 1 the
+    // first n-1 sizes (raw uint24 LE) sit right AFTER partition 0; the last
+    // coefficient partition is the remainder of the payload.
     let n = 1usize << log2;
     let table = 3 * (n as u64 - 1);
-    if p0_size < table {
-        issues.push(Issue::new(Severity::Error, "webp.vp8.partition_layout", format!("partition 0 ({p0_size} bytes) is too small for its {table}-byte partition-size table; layout kept verbatim")).at_span(Span::new(p0_start, p0_size)));
+    let after_p0 = remaining - p0_size;
+    if table > after_p0 {
+        trunc(issues, &format!("partition-size table ({table} bytes) exceeds the {after_p0} payload bytes after partition 0; layout kept verbatim"), Span::new(p0_start + p0_size, after_p0));
         return;
     }
     let mut sizes = Vec::with_capacity(n - 1);
     for i in 1..n {
-        let off = p0_start + p0_size - table + 3 * (i as u64 - 1);
+        let off = p0_start + p0_size + 3 * (i as u64 - 1);
         let v = le24(bytes, off);
         let _ = b.add_field(node, Field::new(format!("partition_size_{i}"), Span::new(off, 3), FieldValue::U32(v)).with_endian(Endian::Little));
         sizes.push(u64::from(v));
     }
-    let avail = size - header_off - p0_size;
+    let avail = after_p0 - table;
     let sum: u64 = sizes.iter().sum();
     if sum > avail {
-        issues.push(Issue::new(Severity::Error, "webp.vp8.partition_layout", format!("declared partition sizes sum to {sum} but only {avail} payload bytes follow partition 0; layout kept verbatim")).at_span(Span::new(p0_start + p0_size - table, table)));
+        issues.push(Issue::new(Severity::Error, "webp.vp8.partition_layout", format!("declared partition sizes sum to {sum} but only {avail} payload bytes follow the size table; layout kept verbatim")).at_span(Span::new(p0_start + p0_size, table)));
         return;
     }
-    let mut cur = p0_start + p0_size;
-    for i in 1..n {
-        let len = if i == n - 1 { avail - sum } else { sizes[i - 1] };
+    let mut cur = p0_start + p0_size + table;
+    for i in 1..=n {
+        let len = if i == n { avail - sum } else { sizes[i - 1] };
         let pn = match add_node(b, node, NodeKind::Structure, "partition", Span::new(cur, len), node_count, limits) {
             Ok(id) => id,
             Err(Stop::Limit(e)) => { issues.push(e.into()); return }
@@ -500,6 +505,8 @@ mod tests {
         assert_eq!(field(&out, &format!("{h}/y_ac_qi")), FieldValue::Bits { raw: 0, width: 7 });
         assert_eq!(field(&out, &format!("{h}/refresh_entropy_probs")), FieldValue::Bits { raw: 0, width: 1 });
         assert!(out.tree.resolve_path("webp/VP8 [0]/partition[0]/data").is_some());
+        // log2 = 0: one coefficient partition covers the remainder (here 0 bytes).
+        assert!(out.tree.resolve_path("webp/VP8 [0]/partition[1]/data").is_some());
         assert_eq!(out.status(), rasterweave_core::validation::ValidationStatus::Valid, "{:?}", out.issues);
     }
 
@@ -536,14 +543,15 @@ mod tests {
         assert_eq!(field(&out, "webp/VP8 [0]/partition_size_3"), FieldValue::U32(8));
         let h = "webp/VP8 [0]/partition[0]/header";
         assert_eq!(field(&out, &format!("{h}/log2_partitions")), FieldValue::Bits { raw: 2, width: 2 });
-        // Payload: 10-byte uncompressed header + 24-byte partition 0 + 4 + 6 + 8.
-        for (i, len) in [(1u64, 4u64), (2, 6), (3, 8)] {
+        // Payload: 10-byte uncompressed header + 15-byte partition 0 +
+        // 9-byte size table + coefficient partitions 4 + 6 + 8 + 5.
+        for (i, len) in [(1u64, 4u64), (2, 6), (3, 8), (4, 5)] {
             let Some(PathTarget::Node(n)) = out.tree.resolve_path(&format!("webp/VP8 [0]/partition[{i}]")) else { panic!("partition {i}") };
             let node = out.tree.node(n).unwrap();
             assert_eq!(node.span.len, len);
         }
-        // Last partition is the remainder; its data child covers it.
-        assert!(out.tree.resolve_path("webp/VP8 [0]/partition[3]/data").is_some());
+        // Last coefficient partition is the remainder; its data child covers it.
+        assert!(out.tree.resolve_path("webp/VP8 [0]/partition[4]/data").is_some());
         assert_eq!(out.status(), rasterweave_core::validation::ValidationStatus::Valid, "{:?}", out.issues);
     }
 
@@ -584,7 +592,7 @@ mod tests {
     #[test]
     fn partition_layout_overflow_is_an_issue_not_a_repair() {
         let mut bad = vp8_data_multipart();
-        // partition_size_1 sits at payload offset 10 + 24 - 9 = 25.
+        // partition_size_1 sits at payload offset 10 + 15 = 25 (right after p0).
         let at = 25;
         bad[at..at + 3].copy_from_slice(&999u32.to_le_bytes()[..3]);
         let bytes = riff(&chunk(b"VP8 ", &bad));

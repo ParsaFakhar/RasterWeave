@@ -2,7 +2,7 @@
 
 Planned code: `crates/rasterweave-formats/src/ico/{parse,fields}.rs` (F055–F056).
 Spec: Microsoft "Icons" (S23); entries embed BMP (S22) or PNG (S06).
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎‎‎‎‎‎
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎‎‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|
