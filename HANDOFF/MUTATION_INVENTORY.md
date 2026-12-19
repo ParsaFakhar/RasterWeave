@@ -37,7 +37,7 @@ Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠ all 
 |---|---|---|---|---|---|
 | [core](INVENTORY/core.md) | 33 | 4 | 15 | 0 | 52 |
 | [png](INVENTORY/png.md) | 55 | 2 | 1 | 0 | 58 |
-| [jpeg](INVENTORY/jpeg.md) | 24 | 9 | 5 | 1 | 39 |
+| [jpeg](INVENTORY/jpeg.md) | 25 | 9 | 4 | 1 | 39 |
 | [gif](INVENTORY/gif.md) | 28 | 0 | 1 | 1 | 30 |
 | [bmp](INVENTORY/bmp.md) | 26 | 0 | 0 | 1 | 27 |
 | [tiff](INVENTORY/tiff.md) (incl. EXIF) | 0 | 0 | 42 | 0 | 42 |
@@ -48,6 +48,6 @@ Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠ all 
 | [jp2](INVENTORY/jp2.md) | 0 | 0 | 26 | 0 | 26 |
 | [jbig2](INVENTORY/jbig2.md) | 0 | 0 | 24 | 0 | 24 |
 | [extras](INVENTORY/extras.md) (TGA/PNM/QOI/HDR/PSD/DDS/EXR) | 0 | 0 | 32 | 0 | 32 |
-| **Total** | **139** | **18** | **277** | **3** | **437** |
+| **Total** | **140** | **18** | **276** | **3** | **437** |
 
 Feature mapping: STATE.json F002–F089 (89 features; 3 optional: F080 EXR, F088 proptest, F089 differential).

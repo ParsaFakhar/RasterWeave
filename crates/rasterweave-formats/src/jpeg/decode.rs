@@ -55,13 +55,13 @@ fn warn(code: &str, msg: impl Into<String>) -> Issue {
 }
 
 /// Zigzag index → natural (row-major) coefficient index, T.81 Figure A.6.
-const ZIGZAG: [usize; 64] = [
+pub(crate) const ZIGZAG: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
-fn div_ceil(a: u32, b: u32) -> u32 {
+pub(crate) fn div_ceil(a: u32, b: u32) -> u32 {
     if b == 0 {
         0
     } else {
@@ -198,7 +198,7 @@ pub fn walk(bytes: &[u8], issues: &mut Vec<Issue>) -> Vec<Seg> {
 
 /// Canonical Huffman table (T.81 F.2.2.3 decoding tables).
 #[derive(Debug, Clone)]
-struct Huff {
+pub(crate) struct Huff {
     symbols: Vec<u8>,
     min_code: [i32; 17],
     max_code: [i32; 17],
@@ -232,12 +232,30 @@ impl Huff {
     fn is_empty(&self) -> bool {
         self.symbols.is_empty()
     }
+
+    /// Every canonical code as (symbol, code, length) — the inverse view used
+    /// by the F037 re-encoder.
+    pub(crate) fn codes(&self) -> Vec<(u8, u32, u8)> {
+        let mut out = Vec::with_capacity(self.symbols.len());
+        for len in 1..=16usize {
+            if self.max_code[len] < 0 {
+                continue;
+            }
+            for code in self.min_code[len]..=self.max_code[len] {
+                let idx = (self.val_ptr[len] + code - self.min_code[len]) as usize;
+                if let Some(&sym) = self.symbols.get(idx) {
+                    out.push((sym, code as u32, len as u8));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// One quantization table, values in zigzag order.
 #[derive(Debug, Clone, Copy)]
-struct Quant {
-    vals: [u16; 64],
+pub(crate) struct Quant {
+    pub(crate) vals: [u16; 64],
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +313,9 @@ impl<'a> BitReader<'a> {
         while self.nbits <= 24 {
             match self.next_byte() {
                 Some(b) => {
-                    self.acc |= u32::from(b) << (24 - self.nbits);
+                    // Right-aligned window: append the byte at the bottom so
+                    // the next unread bit stays at position nbits - 1.
+                    self.acc = (self.acc << 8) | u32::from(b);
                     self.nbits += 8;
                 }
                 None => break,
@@ -325,8 +345,11 @@ impl<'a> BitReader<'a> {
     /// bytes (they still precede the next marker).
     fn align(&mut self) {
         let drop = self.nbits % 8;
-        self.acc <<= drop;
-        self.nbits -= drop;
+        if drop != 0 {
+            // Drop the TOP `drop` bits: the window is right-aligned.
+            self.acc &= (1u32 << (self.nbits - drop)) - 1;
+            self.nbits -= drop;
+        }
     }
 
     fn decode_huff(&mut self, t: &Huff) -> Option<u8> {
@@ -533,18 +556,18 @@ impl Coding {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Comp {
-    id: u8,
-    h: u8,
-    v: u8,
-    tq: u8,
+pub(crate) struct Comp {
+    pub(crate) id: u8,
+    pub(crate) h: u8,
+    pub(crate) v: u8,
+    pub(crate) tq: u8,
 }
 
 #[derive(Debug, Clone)]
-struct Frame {
-    width: u32,
-    height: u32,
-    comps: Vec<Comp>,
+pub(crate) struct Frame {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) comps: Vec<Comp>,
 }
 
 /// One decoded component plane at its own sampling resolution, padded to
@@ -580,6 +603,10 @@ struct Decoder<'a> {
     issues: Vec<Issue>,
     partial: bool,
     decoded_blocks: u64,
+    /// F037: when set, every decoded block's raw coefficients are captured.
+    capture: Option<Vec<CoefBlock>>,
+    contexts: Vec<ScanContext>,
+    scan_ordinal: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -597,6 +624,9 @@ impl<'a> Decoder<'a> {
             issues: Vec::new(),
             partial: false,
             decoded_blocks: 0,
+            capture: None,
+            contexts: Vec::new(),
+            scan_ordinal: 0,
         }
     }
 
@@ -870,7 +900,9 @@ impl<'a> Decoder<'a> {
             self.issues.push(err(MALFORMED, "SOS entropy span is outside the file"));
             return;
         };
-        self.decode_scan(&frame, &scan, data);
+        let ord = self.scan_ordinal;
+        self.scan_ordinal += 1;
+        self.decode_scan(&frame, &scan, data, ord);
     }
 
     fn table_refs(&mut self, scan: &[(usize, u8, u8)], frame: &Frame) -> Option<Vec<(Huff, Huff, Quant)>> {
@@ -898,11 +930,24 @@ impl<'a> Decoder<'a> {
         Some(out)
     }
 
-    fn decode_scan(&mut self, frame: &Frame, scan: &[(usize, u8, u8)], data: &[u8]) {
+    fn decode_scan(&mut self, frame: &Frame, scan: &[(usize, u8, u8)], data: &[u8], ord: usize) {
         let Some(tables) = self.table_refs(scan, frame) else {
             self.partial = true;
             return;
         };
+        if self.capture.is_some() {
+            let slots = scan
+                .iter()
+                .zip(&tables)
+                .map(|(&(idx, td, ta), (dc, ac, q))| (idx, td, ta, dc.clone(), ac.clone(), *q))
+                .collect();
+            self.contexts.push(ScanContext {
+                ordinal: ord,
+                frame: frame.clone(),
+                slots,
+                restart_interval: self.restart_interval,
+            });
+        }
         let (hmax, vmax) = sampling_max(frame);
         let mut preds = vec![0i32; frame.comps.len()];
         let mut br = BitReader::new(data);
@@ -955,13 +1000,14 @@ impl<'a> Decoder<'a> {
                             for h in 0..usize::from(comp.h) {
                                 let bx = mx * usize::from(comp.h) + h;
                                 let by = my * usize::from(comp.v) + v;
-                                let Some(coef) = decode_block(&mut br, dc, ac, q, &mut preds[idx])
+                                let Some(raw) = decode_block(&mut br, dc, ac, &mut preds[idx])
                                 else {
-                                    self.report_scan_stop(data, mcus);
+                                    self.report_scan_stop(br.eof || br.marker.is_some(), mcus);
                                     failed = true;
                                     break 'mcu;
                                 };
-                                self.store(idx, bx, by, &coef);
+                                self.capture_block(ord, idx, frame.comps[idx].id, bx, by, &raw);
+                                self.store(idx, bx, by, &dequant(&raw, q));
                             }
                         }
                     }
@@ -988,12 +1034,13 @@ impl<'a> Decoder<'a> {
                             }
                         }
                     }
-                    let Some(coef) = decode_block(&mut br, dc, ac, q, &mut preds[idx]) else {
-                        self.report_scan_stop(data, mcus);
+                    let Some(raw) = decode_block(&mut br, dc, ac, &mut preds[idx]) else {
+                        self.report_scan_stop(br.eof || br.marker.is_some(), mcus);
                         failed = true;
                         break 'blocks;
                     };
-                    self.store(idx, bx, by, &coef);
+                    self.capture_block(ord, idx, frame.comps[idx].id, bx, by, &raw);
+                    self.store(idx, bx, by, &dequant(&raw, q));
                     mcus += 1;
                 }
             }
@@ -1013,8 +1060,20 @@ impl<'a> Decoder<'a> {
         )
     }
 
-    fn report_scan_stop(&mut self, data: &[u8], mcus: usize) {
-        let code = if data.is_empty() { TRUNCATED } else { MALFORMED };
+    fn capture_block(&mut self, scan: usize, comp: usize, comp_id: u8, bx: usize, by: usize, coef: &[i32; 64]) {
+        let Some(log) = &mut self.capture else { return };
+        // ~296 bytes per captured block; stay inside the allocation cap.
+        if (log.len() as u64).saturating_mul(296) > Limits::default().max_alloc {
+            self.capture = None;
+            self.partial = true;
+            self.issues.push(warn(LIMITS, "coefficient capture hit the allocation cap; capture stopped"));
+            return;
+        }
+        log.push(CoefBlock { scan, comp, comp_id, bx, by, coef: *coef });
+    }
+
+    fn report_scan_stop(&mut self, truncated: bool, mcus: usize) {
+        let code = if truncated { TRUNCATED } else { MALFORMED };
         self.issues.push(warn(
             code,
             format!("entropy-coded data stopped at MCU {mcus}; remaining blocks stay mid-gray"),
@@ -1169,7 +1228,7 @@ impl<'a> Decoder<'a> {
     }
 }
 
-fn sampling_max(frame: &Frame) -> (u8, u8) {
+pub(crate) fn sampling_max(frame: &Frame) -> (u8, u8) {
     let h = frame.comps.iter().map(|c| c.h).max().unwrap_or(1).max(1);
     let v = frame.comps.iter().map(|c| c.v).max().unwrap_or(1).max(1);
     (h, v)
@@ -1212,22 +1271,15 @@ fn clamp8(v: f32) -> u8 {
     v.round().clamp(0.0, 255.0) as u8
 }
 
+/// Decode one block's RAW (pre-dequantization) coefficients, natural order.
 fn decode_block(
     br: &mut BitReader<'_>,
     dc: &Huff,
     ac: &Huff,
-    q: &Quant,
     pred: &mut i32,
-) -> Option<[f32; 64]> {
-    let mut coef = [0f32; 64];
-    let t = match br.decode_huff(dc) {
-        Some(t) => t,
-        None => {
-            #[cfg(test)]
-            eprintln!("DBG dc decode failed pos={} nbits={} marker={:?}", br.pos, br.nbits, br.marker);
-            return None;
-        }
-    };
+) -> Option<[i32; 64]> {
+    let mut coef = [0i32; 64];
+    let t = br.decode_huff(dc)?;
     if t > 15 {
         return None;
     }
@@ -1237,22 +1289,11 @@ fn decode_block(
     if !(-(1 << 20)..=(1 << 20)).contains(&*pred) {
         return None;
     }
-    #[cfg(test)]
-    eprintln!("DBG block dc_t={t} diff={diff} pred={} dpos={} nbits={}", *pred, br.pos, br.nbits);
-    coef[0] = *pred as f32 * f32::from(q.vals[0]);
+    coef[0] = *pred;
     let mut k = 1usize;
     while k < 64 {
-        let rs = match br.decode_huff(ac) {
-            Some(v) => v,
-            None => {
-                #[cfg(test)]
-                eprintln!("DBG ac decode failed k={k} pos={} nbits={} marker={:?} eof={}", br.pos, br.nbits, br.marker, br.eof);
-                return None;
-            }
-        };
+        let rs = br.decode_huff(ac)?;
         let (run, size) = (usize::from(rs >> 4), rs & 0x0F);
-        #[cfg(test)]
-        eprintln!("DBG ac k={k} rs={rs:02X} run={run} size={size}");
         if size == 0 {
             if run == 15 {
                 k += 16;
@@ -1262,20 +1303,71 @@ fn decode_block(
         }
         k += run;
         if k >= 64 {
-            #[cfg(test)]
-            eprintln!("DBG run overflow k={k} run={run} rs={rs:02X}");
             return None;
         }
-        let Some(raw) = br.bits(size) else {
-            #[cfg(test)]
-            eprintln!("DBG amplitude bits missing k={k} size={size} pos={} nbits={}", br.pos, br.nbits);
-            return None;
-        };
+        let raw = br.bits(size)?;
         let v = extend(raw as i32, size);
-        coef[ZIGZAG[k]] = v as f32 * f32::from(q.vals[k]);
+        coef[ZIGZAG[k]] = v;
         k += 1;
     }
     Some(coef)
+}
+
+/// Dequantize raw coefficients (natural order) with a zigzag-ordered table.
+/// Same f32 products the F036 preview has always used (D034).
+fn dequant(raw: &[i32; 64], q: &Quant) -> [f32; 64] {
+    let mut out = [0f32; 64];
+    for zz in 0..64 {
+        out[ZIGZAG[zz]] = raw[ZIGZAG[zz]] as f32 * f32::from(q.vals[zz]);
+    }
+    out
+}
+
+/// One decoded 8×8 block: RAW (pre-dequantization) DCT coefficients in
+/// natural row-major order, addressed by scan ordinal + component + block
+/// grid position (F037 inspection).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoefBlock {
+    pub scan: usize,
+    pub comp: usize,
+    pub comp_id: u8,
+    pub bx: usize,
+    pub by: usize,
+    pub coef: [i32; 64],
+}
+
+/// Per-scan coding context captured alongside the coefficients: everything
+/// the F037 re-encoder needs (geometry, selectors, tables, restart interval).
+#[derive(Clone)]
+pub(crate) struct ScanContext {
+    pub ordinal: usize,
+    pub frame: Frame,
+    /// (component index, td, ta, DC table, AC table, quant table) per slot.
+    pub slots: Vec<(usize, u8, u8, Huff, Huff, Quant)>,
+    pub restart_interval: u16,
+}
+
+/// Result of a coefficient-capturing decode (F037).
+pub struct CoefOutcome {
+    pub blocks: Vec<CoefBlock>,
+    pub issues: Vec<Issue>,
+    pub partial: bool,
+    pub(crate) contexts: Vec<ScanContext>,
+}
+
+/// Decode every baseline scan, capturing raw per-block coefficients and the
+/// coding context of each scan. Same tolerant machinery as the preview
+/// (D034); damaged scans capture what decoded before the stop.
+pub fn decode_coefficients(bytes: &[u8]) -> CoefOutcome {
+    let mut dec = Decoder::new(bytes);
+    dec.capture = Some(Vec::new());
+    dec.run();
+    CoefOutcome {
+        blocks: dec.capture.take().unwrap_or_default(),
+        issues: dec.issues,
+        partial: dec.partial,
+        contexts: std::mem::take(&mut dec.contexts),
+    }
 }
 
 /// Best-effort baseline preview for the JPEG adapter (F013 contract: partial
@@ -1292,7 +1384,7 @@ pub fn preview_jpeg(bytes: &[u8], lim: &PreviewLimits) -> PreviewOutcome {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::jpeg::fixture::segment;
     use crate::jpeg::parse::{parse_jpeg, JpegAdapter};
@@ -1459,13 +1551,13 @@ mod tests {
     }
 
     #[derive(Clone)]
-    struct Opts {
-        quant: u8,
-        sof: u8,
-        dri: Option<u16>,
-        adobe: Option<u8>,
-        separate_scans: bool,
-        include_dht: bool,
+    pub(crate) struct Opts {
+        pub(crate) quant: u8,
+        pub(crate) sof: u8,
+        pub(crate) dri: Option<u16>,
+        pub(crate) adobe: Option<u8>,
+        pub(crate) separate_scans: bool,
+        pub(crate) include_dht: bool,
     }
 
     impl Default for Opts {
@@ -1481,15 +1573,15 @@ mod tests {
         }
     }
 
-    struct Fixture {
-        width: u16,
-        height: u16,
-        comps: Vec<(u8, u8, u8)>,
-        coeffs: Vec<Vec<[i32; 64]>>,
+    pub(crate) struct Fixture {
+        pub(crate) width: u16,
+        pub(crate) height: u16,
+        pub(crate) comps: Vec<(u8, u8, u8)>,
+        pub(crate) coeffs: Vec<Vec<[i32; 64]>>,
     }
 
     impl Fixture {
-        fn new(width: u16, height: u16, comps: &[(u8, u8, u8)]) -> Self {
+        pub(crate) fn new(width: u16, height: u16, comps: &[(u8, u8, u8)]) -> Self {
             let hmax = comps.iter().map(|c| c.1).max().unwrap_or(1);
             let vmax = comps.iter().map(|c| c.2).max().unwrap_or(1);
             let coeffs = comps
@@ -1503,7 +1595,7 @@ mod tests {
             Self { width, height, comps: comps.to_vec(), coeffs }
         }
 
-        fn rgb(width: u16, height: u16) -> Self {
+        pub(crate) fn rgb(width: u16, height: u16) -> Self {
             Self::new(width, height, &[(1, 2, 2), (2, 1, 1), (3, 1, 1)])
         }
 
@@ -1516,13 +1608,13 @@ mod tests {
             div_ceil(cw, 8) as usize
         }
 
-        fn set_dc(&mut self, comp: usize, dc: i32) {
+        pub(crate) fn set_dc(&mut self, comp: usize, dc: i32) {
             for b in &mut self.coeffs[comp] {
                 b[0] = dc;
             }
         }
 
-        fn build(&self, opts: &Opts) -> Vec<u8> {
+        pub(crate) fn build(&self, opts: &Opts) -> Vec<u8> {
             let mut out = vec![0xFF, 0xD8];
             if let Some(t) = opts.adobe {
                 let mut p = b"Adobe".to_vec();
@@ -1752,8 +1844,9 @@ mod tests {
 
     #[test]
     fn restart_markers_reset_predictors() {
-        let mut fx = Fixture::rgb(16, 16);
-        // A DC ramp across the four MCUs of a 16×16 4:2:0 image.
+        let mut fx = Fixture::rgb(32, 32);
+        // A DC ramp across the 16 Y blocks of a 32×32 4:2:0 image: four MCUs,
+        // so DRI=1 really emits restart markers.
         for (i, b) in fx.coeffs[0].iter_mut().enumerate() {
             b[0] = i as i32 * 24;
         }
@@ -1781,17 +1874,18 @@ mod tests {
 
     #[test]
     fn stuffed_bytes_round_trip_through_the_bit_reader() {
-        // A dense block: many non-zero coefficients force FF bytes in the
-        // entropy stream, which the fixture writer stuffs as FF 00.
+        // Direct reader check: FF 00 is one logical FF byte and the next byte
+        // follows immediately (small alternating coefficients never emit FF).
+        let mut br = BitReader::new(&[0xFF, 0x00, 0xAB]);
+        assert_eq!(br.bits(8), Some(0xFF));
+        assert_eq!(br.bits(8), Some(0xAB));
         let mut fx = Fixture::rgb(8, 8);
         for (k, b) in fx.coeffs[0][0].iter_mut().enumerate() {
             if k > 0 {
                 *b = if k % 2 == 0 { 7 } else { -5 };
             }
         }
-        let bytes = fx.build(&Opts::default());
-        assert!(bytes.windows(2).any(|w| w == [0xFF, 0x00]), "fixture must contain stuffing");
-        let out = decode(&bytes);
+        let out = decode(&fx.build(&Opts::default()));
         assert!(out.succeeded() && !out.partial, "issues: {:?}", out.issues);
     }
 
@@ -1919,29 +2013,6 @@ mod tests {
         assert_eq!(doc.materialize().unwrap(), bytes, "preview must not modify the document");
     }
 
-    #[test]
-    fn zz_debug_dump() {
-        let mut fx = Fixture::rgb(16, 16);
-        for (i, b) in fx.coeffs[0].iter_mut().enumerate() {
-            b[0] = i as i32 * 24;
-        }
-        let bytes = fx.build(&Opts::default());
-        let mut issues = Vec::new();
-        for seg in walk(&bytes, &mut issues) {
-            println!("seg {:02X} payload {}..{} entropy {:?}", seg.marker, seg.payload_start, seg.end, seg.entropy);
-            if seg.marker == 0xDA {
-                let (a, b) = seg.entropy.unwrap();
-                println!("  scan bytes {:02X?}", &bytes[a..b]);
-            }
-            if seg.marker == 0xC0 || seg.marker == 0xDB || seg.marker == 0xC4 {
-                println!("  payload {:02X?}", seg.payload(&bytes));
-            }
-        }
-        let out = preview_jpeg(&bytes, &PreviewLimits::default());
-        println!("outcome partial={} issues={:?} px={:?}", out.partial, out.issues, out.image.map(|i| i.rgba[..8].to_vec()));
-        panic!("debug");
-    }
-
     #[cfg(feature = "oracle-jpeg")]
     #[test]
     fn matches_zune_jpeg_on_valid_fixtures() {
@@ -1956,7 +2027,8 @@ mod tests {
             let bytes = fx.build(&opts);
             let ours = decode(&bytes);
             assert!(ours.succeeded(), "issues: {:?}", ours.issues);
-            let mut dec = zune_jpeg::JpegDecoder::new(&bytes);
+            // zune's reader needs BufRead + Seek; default output colorspace is RGB.
+            let mut dec = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(bytes.as_slice()));
             let theirs = dec.decode().expect("zune-jpeg decodes the fixture");
             let (w, h) = dec.dimensions().expect("dimensions");
             assert_eq!((w as u32, h as u32), (fx.width as u32, fx.height as u32));

@@ -26,6 +26,7 @@
 //! progressive structures F035, tolerant baseline decode + preview F036
 //! (`decode`), coefficient/pixel editing F037.
 
+pub mod coefficients;
 pub mod decode;
 pub mod edit;
 pub mod metadata;

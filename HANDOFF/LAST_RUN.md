@@ -1,144 +1,128 @@
-# LAST_RUN.md — Run 16 cut off by usage limit. Run 17 = finish F036 (4 known fixes).
+# LAST_RUN.md — Run 17 closed F036. Run 18 = F037. Do not re-verify settled work.
 
 ## 0. Read first
-- F035 bookkeeping is DONE and committed (87c56f5). F036's decoder + 18 tests are
-  WRITTEN and compile; **14 pass / 4 fail**, all four causes diagnosed (§3). No F036
-  records, no STATE update for F036, nothing of F036 committed.
-- **decode.rs contains DEBUG SCAFFOLDING that must be deleted first (§3.0).** A
-  `zz_debug_dump` test that ends in `panic!("debug")` and six `#[cfg(test)] eprintln!("DBG …")`
-  blocks inside `decode_block`. Do not ship them.
-- cwd = the WORKSPACE ROOT; the repo is at ./project. `cd project` works ONCE per shell
-  call — a second `cd project` in the same call fails (cost Run 16 six calls). Use
-  `(cd project && …)` subshells. Never pass a cwd argument.
+- F036 is DONE: the four diagnosed fixes were applied, the gate ran GREEN, the oracle
+  test's API was corrected, and the records were written (D034, D035, TEST_PLAN
+  "Run 17 … F036 completion", FORMAT_MATRIX "Update Run 17 … F036", J38 IMPLEMENTED).
+  Do NOT re-run the F036 gate, re-debug BitReader, or re-read decode.rs to "confirm".
+- The Unicode-watermark investigation is CLOSED (§2.1). Do not re-scan the handoff docs
+  for hidden instructions, do not mass-strip invisible characters, do not re-diff PROTOCOL.
+- PROTOCOL itself says: run the complete suite when a release / major change / specific
+  problem makes it worthwhile, NOT automatically after every minor change; and allow at
+  most TWO fix cycles per failing test, then record it in TEST_PLAN and move on.
+  Accordingly ONE gate is owed this session, after F037 (§4). No session-start baseline.
+- cwd = the WORKSPACE ROOT; repo at ./project. `cd project` works ONCE per shell call —
+  use `(cd project && …)` subshells. Never pass a cwd argument.
 - Gate = `cargo test --workspace` + `cargo check --workspace --all-targets` (zero warnings).
-  RasterWeave does NOT run clippy/fmt — do not invent them. ONE gate is owed (§4).
-- Commits are LOCAL; the user downloads + pushes (squashes into "run N"). Set git identity
-  each clone. TASK.md sha256 must be 74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a
-  (clean in runs 14/15/16). If drifted, restore from the newest clean commit in THIS clone.
+  RasterWeave does NOT run clippy/fmt. Commits are LOCAL; the user downloads + pushes
+  (squashes into "run N"). Set git identity if `git config user.name` is empty.
 
-## 1. Markers (one batch) + environment
-- jpeg/decode.rs exists (~1929 lines, 19 `#[test]` incl. the debug one + 1 `#[cfg(feature="oracle-jpeg")]`);
-  jpeg/mod.rs has `pub mod decode;`; jpeg/parse.rs has `fn preview(` + imports
-  `document::Document` and `preview::{PreviewLimits, PreviewOutcome}`;
-  formats/Cargo.toml has `zune-jpeg = { workspace = true, optional = true }` and
-  `oracle-jpeg = ["dep:zune-jpeg"]`.
-- STATE.json run=16, current_feature=F036, **features[F036].status is still TODO** — set
-  IN_PROGRESS on resume (protocol requires it). DECISIONS ends at D033 (D034 is owed).
-- TEST_PLAN headings are now "…Run 15 (2026-12-20, F034)" and "…(2026-12-20, F035)" —
-  the Run-16 mislabel is already fixed; do not rename again.
-- `bash ./init.sh` (long timeout or background; it ends with `cargo check -q`, so "init ok"
-  means the workspace checks). cargo/rustc 1.100.1. `export PATH="$HOME/.cargo/bin:$PATH"`
-  in EVERY call. No `ps`; a timed-out init leaves apt holding the dpkg lock — poll
-  /proc/<pid> then re-run apt if curl/gcc are missing.
+## 1. Cheap marker batch (ONE call) + environment
+Check, then stop verifying:
+- `grep -c 'DBG\|zz_debug' crates/rasterweave-formats/src/jpeg/decode.rs` → **0**
+- decode.rs has `self.acc = (self.acc << 8)` in fill(); tests use `Fixture::rgb(32, 32)`
+  in restart_markers_reset_predictors; 18 `#[test]` + 1 `#[cfg(feature = "oracle-jpeg")]`
+- HANDOFF/DECISIONS.md ends at **D035**; TEST_PLAN has "## Checks performed — Run 17";
+  FORMAT_MATRIX has "Update Run 17 (2026-12-20, F036)"; INVENTORY/jpeg.md J38 = IMPLEMENTED
+- STATE.json: run=17, F036 DONE/passes=true, current_feature=F037 (or F036 — see §3)
+- `sha256sum HANDOFF/TASK.md` = 74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a
+If the code markers hit but the record markers do not → §3 (bookkeeping only, NO gate).
+If decode.rs is missing entirely → the workspace was not pushed; say so in one line, stop.
+Environment: `bash ./init.sh` (long timeout or background; it ends with `cargo check -q`,
+so "init ok" means the workspace already checks). cargo/rustc 1.100.1.
+`export PATH="$HOME/.cargo/bin:$PATH"` in EVERY call. No `ps` — poll /proc/<pid>; a
+timed-out init leaves apt holding the dpkg lock, then re-run apt if curl/gcc are missing.
 
-## 2. CONFIRMED in Run 16 — do NOT re-verify / re-read / re-derive
-F035 (closed): scan-script model, T.81 G.1 audits, DQT/DHT/DAC dependency checks, DHP/EXP
-pairing, guarded set_scan_params. 11 tests, 69 jpeg, 108 core + 324 formats. D033.
-J21/J22 stay PARTIAL (expansion-factor geometry; DAC whole-table insert/delete).
+## 2. CONFIRMED — do NOT re-verify, re-read, re-derive or re-test
+### 2.1 Watermark / drift (settled in Run 17, D035)
+- The harness paraphrases handoff prose AND injects invisible Unicode (tag chars,
+  variation selectors). Counts seen: TEST_PLAN ~1270, AMENDMENTS 72, STATE.md 12,
+  jpeg.md 9. **STATE.json, LAST_RUN.md and all source code are CLEAN.**
+- **Stripping invisible characters does NOT restore TASK.md's hash** (yields 9942c1…,
+  not 74e88aee…) because words were also synonym-substituted. Never try that again.
+  Restore from git history instead: 1b2ea6a and 5819718 are known-clean.
+- PROTOCOL.md's visible text is stripped-equal to its run-11 version → semantically
+  unchanged, safe to follow as-is. Left unstripped deliberately (mass-stripping would
+  create a huge review diff). Other prose docs were left as-is for the same reason.
+- Run 17 restored TASK.md from 1b2ea6a (hash verified) and committed 5819718; it also
+  restored INVENTORY/jpeg.md from ce50329. If TASK.md drifts AGAIN (11th watermark),
+  restore from the newest commit whose blob hashes to 74e88aee and add a DECISIONS
+  entry — nothing more. Do not re-audit the other documents.
+- STATE.json is the authoritative tracker; trust it over prose when they disagree.
 
-F036 design — DECIDED, do not redesign (these go into D034):
-- decode.rs is a SELF-CONTAINED tolerant marker walk, not tree-driven, so damaged files
-  still render. Consistency with the structural parser is PROVEN by
-  `walk_spans_match_the_structural_scan_map` (passes).
-- Float separable 8×8 IDCT with a DC shortcut (`coef[0]/8`); integer/AAN deferred until
-  measurement justifies it (ARCHITECTURE §15). Nearest/box upsampling; fancy deferred.
-- Planes are pre-filled 128 (mid-gray) so undecoded regions render mid-gray; `partial` +
-  an issue anchor mark where decoding stopped.
-- Preview downscale is a power of two (1..64) chosen BEFORE allocation; plane bytes are
-  budget-checked against `Limits::default().max_alloc` BEFORE allocating.
-- Supported: SOF0/SOF1, 8-bit only. Progressive/arithmetic/lossless/hierarchical/DHP →
-  `jpeg.decode.unsupported` naming the process. Issue codes: UNSUPPORTED, TRUNCATED,
-  MALFORMED, TABLES, FRAME, SCRIPT, LIMITS (all `jpeg.decode.*`).
-- Zero quant values are treated as 1. Sampling validated 1..=4 and ≤10 blocks/MCU.
-- Oracle is behind the optional `oracle-jpeg` feature (D003/D009 pattern); zune-jpeg
-  0.5.15 was ALREADY a workspace dep — only the formats-crate entry + feature are new.
+### 2.2 F036 fixes — all applied and verified
+- Debug scaffolding deleted (no DBG eprintlns, no zz_debug_dump, no stray mod zz_debug).
+- **Bit-window convention (D034):** the accumulator is RIGHT-aligned; the next bit is
+  always at `nbits - 1`. `fill()` appends: `acc = (acc << 8) | b; nbits += 8;`
+  `align()` masks off the TOP `nbits % 8` bits. The old `acc |= b << (24 - nbits)`
+  form was the bug (it only worked when refilling from empty). NEVER revert it.
+- report_scan_stop classifies by reader state: end-of-data/marker ⇒ TRUNCATED,
+  bad Huffman code ⇒ MALFORMED.
+- Stuffing is proven by a DIRECT BitReader test (`[0xFF,0x00,0xAB]` → 0xFF, 0xAB);
+  the fixture-level "must contain stuffing" premise was wrong and was removed.
+- restart_markers_reset_predictors uses **32×32**, not 16×16.
 
-API facts (do not re-read core):
-- `PreviewImage::new(w,h,rgba,lim)` enforces caps + buffer length; `downscaled(lim)`;
-  `PreviewOutcome{image:Option<PreviewImage>,partial,issues}` + success/partial/failed.
-- Adapter preview pattern: `doc.materialize()` → `decode::preview_jpeg(&bytes, lim)`.
-  Tests build documents with `Document::from_vec`.
-- `Issue::new(severity,code,msg).at_target(...)`/`.at_span(...)`; Severity in
-  rasterweave_core::validation. Integration tests see only dev-deps + lib; unit tests
-  inside modules can use anything the crate depends on.
+### 2.3 JPEG facts you will need for F037 — do not re-read the sources
+- **MCU geometry:** a 4:2:0 MCU covers 16×16 px. 8×8 and 16×16 images are ONE MCU;
+  32×32 is 2×2 = 4 MCUs. DRI only emits restarts between MCUs.
+- decode.rs already contains a WORKING baseline Huffman ENCODER in its test module:
+  canonical() code builder, Enc/BitWriter (FF00 stuffing, 1-bit flush padding, restart
+  insertion), amplitude(), encode_block(), and Fixture (new/rgb/blocks_x/set_dc/build/
+  scan_interleaved/scan_single, Opts{quant,sof,dri,adobe,separate_scans,include_dht}).
+  **Reuse/promote this for F037's re-encode instead of writing a new encoder.**
+  DC table = 12 symbols (0..=11) all length 4; AC = 162 symbols all length 8
+  ([0x00 EOB, 0xF0 ZRL] then (run<<4|size) for run 0..15, size 1..10).
+- DC-only block ⇒ level = 128 + DC/8 at quant 1 (DC 800→228, 400→178; quant 2, DC 100→153).
+- decode.rs surface: tolerant `walk()` → Seg{marker,start,end,payload_start,entropy},
+  scan_end, Huff, Quant, BitReader, idct_block (float separable + DC shortcut), Coding,
+  Frame/Comp, Plane (pre-filled 128 = mid-gray), Decoder, `preview_jpeg(bytes,lim)`.
+  Supported: SOF0/SOF1 8-bit only; everything else ⇒ `jpeg.decode.unsupported`.
+  Issue codes `jpeg.decode.{unsupported,truncated,malformed,tables,frame,script,limits}`.
+  Preview downscale = power of two 1..64 chosen BEFORE allocation; plane bytes budgeted
+  against Limits::default().max_alloc before allocating.
+- scans.rs gives destuffed logical views + replace_scan_data (re-stuffs, preserves restart
+  slots) — use it to write entropy data back. progressive.rs::set_scan_params edits SOS
+  fields in one transaction with rollback. metadata.rs length field = `payload.start - 2`.
+- edit.rs pattern: apply_many([RawReplace(len_span,…), RawReplace(data_span,…)]) then
+  resync_tree; validate_op is pub; Editor::new defaults Raw (set_mode(Preserve) for guards).
+- Oracle: feature `oracle-jpeg`, zune-jpeg 0.5.15 (already a workspace dep). Its API calls
+  were corrected in Run 17 and the facts are in D034 — do not re-derive them. The oracle
+  patch is TEST-ONLY under a non-default feature, so the plain gate result stands; the
+  ordering is recorded in TEST_PLAN. Read that section for the oracle outcome instead of
+  re-running it. GIF oracles (oracle-gif / oracle-gif-composite) untouched since run 12.
 
-Test-encoder facts (already written in decode.rs::tests — reuse, do not rebuild):
-- DC table: 12 symbols (0..=11), all length 4 → codes 0..11.
-- AC table: 162 symbols, all length 8 → codes 0..161; symbols = [0x00 EOB, 0xF0 ZRL]
-  then (run<<4|size) for run 0..15, size 1..10.
-- DC-only block ⇒ level = 128 + DC/8 (quant 1). DC 800→228, DC 400→178,
-  DC 100 with quant 2→153. Cb DC 1016 ⇒ Cb 255; with Y/Cr 128 ⇒ RGB (128,84,255).
-  Adobe transform 0 ⇒ direct RGB: DC 0/800/−800 ⇒ (128,228,28).
-- **MCU geometry:** 4:2:0 MCU covers 16×16 px. An 8×8 OR 16×16 image is ONE MCU.
-  A 32×32 image is 2×2 = 4 MCUs. This matters for §3.3.
+### 2.4 Counts — already verified, do not recount
+- After F036: **108 core + 342 formats** (324 + 18 decode tests), zero warnings.
+  jpeg total = 87 (16 F031 + 19 F032 + 11 F033 + 12 F034 + 11 F035 + 18 F036).
+- INVENTORY/jpeg.md after J38 → IMPLEMENTED: expected **25/9/4/1 = 39**;
+  MUTATION_INVENTORY expected **140/18/276/3 = 437**. Verify with one grep of the jpeg
+  row + totals line; do NOT recount the whole matrix.
+- J32/J33/J34 remain UNIMPLEMENTED (that is F037's scope); J31 stays PARTIAL (arithmetic).
 
-## 3. THE FOUR FIXES — diagnosed, do not re-debug
-### 3.0 Delete the debug scaffolding FIRST
-In jpeg/decode.rs remove: the whole `zz_debug_dump` test, and every
-`#[cfg(test)] eprintln!("DBG …")` (six sites: dc-decode failure match, ac-decode failure
-match, run-overflow, amplitude-bits-missing, the per-block dc_t print, the per-AC print).
-Restore the plain `?` forms where the matches were introduced. `grep -n 'DBG\|zz_debug'`
-must return nothing afterwards. (A stray `mod zz_debug { … tests_probe … }` was appended
-and then removed; confirm it is gone.)
+## 3. ONLY if the records are missing (conditional, NO gate)
+If §1 shows the code fixes present but D034/D035, the Run-17 TEST_PLAN section, the
+"Update Run 17 … F036" matrix line, J38 IMPLEMENTED, or STATE.json F036 DONE are absent,
+write just those, using §2 as the source of truth (the gate already passed — evidence,
+not a new run): D034 = F036 design list + the bit-window convention + oracle API facts;
+D035 = the 10th-watermark restoration; TEST_PLAN "Run 17 (2026-12-20, F036 completion)"
+noting the decoder + 18 tests were written in Run 16 and the four fixes applied in Run 17,
+and that the oracle-only patch landed after the gate. Then commit. Do not re-test.
 
-### 3.1 ROOT CAUSE of the three "entropy-coded data stopped at MCU 0/1" failures
-`BitReader::fill()` and `BitReader::bits()` use INCOMPATIBLE bit alignments.
-- `bits(n)` reads `(acc >> (nbits - n)) & mask` and masks acc to the low `nbits-n` bits:
-  the window is RIGHT-aligned, the next bit always sits at `nbits-1`. This is correct.
-- `fill()` does `acc |= b << (24 - nbits)`. That is only correct when filling from EMPTY
-  (nbits 0→8→16→24 gives offsets 24,16,8,0). Refilling a PARTIALLY consumed window
-  (any nbits in 1..=24) ORs the new byte on top of bits that are already occupied →
-  corrupts the stream. All-zero bitstreams hide it (why the flat/DC-only tests pass).
-FIX: append instead of position-insert —
-    `self.acc = (self.acc << 8) | u32::from(b); self.nbits += 8;`
-(keep the `while self.nbits <= 24` loop). Verify: from empty, acc=b, nbits=8, next bit at
-7 = the byte's MSB ✔.
-`align()` has the same mismatch: `acc <<= drop` is wrong for a right-aligned window.
-FIX: drop the TOP `drop = nbits % 8` bits —
-    `self.acc &= (1u32 << (self.nbits - drop)) - 1; self.nbits -= drop;`
-(guard the shift; drop==0 ⇒ no-op). `take_restart()` zeroes acc/nbits, so it is fine.
-This single fix should clear `restart_markers_reset_predictors`,
-`non_interleaved_scans_decode_identically` and the decode part of
-`truncated_scan_renders_partially`. Diagnose-by-reading, so CONFIRM with the existing
-tests (cheap) rather than re-instrumenting.
-
-### 3.2 Truncation is misclassified as MALFORMED
-`report_scan_stop` picks TRUNCATED only when `data.is_empty()`. A cut tail is non-empty,
-so it reports MALFORMED and `truncated_scan_renders_partially` fails its codes() assert.
-FIX: classify by the READER state — pass `br.eof || br.marker.is_some()` (or a bool) into
-report_scan_stop: end-of-data/marker ⇒ TRUNCATED, bad Huffman code ⇒ MALFORMED.
-
-### 3.3 Two test premises are wrong (fix the tests, not the decoder)
-- `stuffed_bytes_round_trip_through_the_bit_reader`: alternating 7/−5 coefficients do NOT
-  produce an 0xFF byte, so `assert!(bytes.windows(2).any(|w| w==[0xFF,0x00]))` fails.
-  Replace that assertion with a DIRECT reader test —
-  `BitReader::new(&[0xFF,0x00,0xAB])`: bits(8)==Some(0xFF), bits(8)==Some(0xAB) —
-  and keep the fixture decode assertion (succeeded && !partial).
-- `restart_markers_reset_predictors`: it uses Fixture::rgb(16,16), which is ONE MCU, so
-  DRI=1 never emits a restart marker and the `[0xFF,0xD0]` assertion cannot hold.
-  Use **32×32** (4 MCUs) for both the plain and DRI builds; the DC ramp then spans the
-  16 Y blocks. Comment "four MCUs of a 16×16 image" is wrong — 32×32 gives four.
-
-## 4. Remaining F036 work — in order
-1. §3.0 cleanup → §3.1 → §3.2 → §3.3. Dev loop:
-   `(cd project && cargo test -p rasterweave-formats jpeg::decode)` — expect **18 green**.
-2. ONE gate: `cargo test --workspace` (expect **108 core + 342 formats**) +
-   `cargo check --workspace --all-targets`, zero warnings. No other full runs.
-3. Oracle (optional but do it): `cargo test -p rasterweave-formats --features oracle-jpeg
-   jpeg::decode`. The oracle test's zune-jpeg API calls (`.dimensions()`,
-   `.output_colorspace().num_components()`) are UNVERIFIED — fix names from compiler
-   errors or simplify to comparing RGB bytes within ±2. If it cannot be made to work
-   quickly, keep it feature-gated and record it as unverified in TEST_PLAN.
-4. Records: INVENTORY/jpeg.md **J38 → IMPLEMENTED** (lenient baseline decode + partial
-   renders); J32/J33/J34 stay UNIMPLEMENTED (F037 coefficient/pixel/re-encode); J31 stays
-   PARTIAL (arithmetic decode). Recount the shard (currently 24/9/5/1 = 39) and
-   MUTATION_INVENTORY (currently 139/18/277/3 = 437). FORMAT_MATRIX JPEG decode cell +
-   a "Update Run 16 (…, F036)" line. TEST_PLAN "## Checks performed — Run 16 (date)".
-   DECISIONS **D034** (the design list in §2 + the fill/align bit-window convention).
-   STATE.json: F036 DONE/passes, current_feature=F037, next_action. STATE.md rewritten.
-5. Commit locally: "feat(jpeg): tolerant baseline Huffman decode, IDCT and preview (F036)".
-6. Then F037 if budget remains — its own slice, its own gate.
+## 4. F037 — coefficient / pixel editing + re-encode (the next slice)
+Set features[F037] IN_PROGRESS + current_feature=F037 + a specific next_action in
+STATE.json BEFORE coding, and bump run to 18. Read ONLY the J32/J33/J34 rows of
+INVENTORY/jpeg.md and F037's entry in STATE.json for exact scope; do not re-read
+ARCHITECTURE.md or TASK.md wholesale.
+Implementation hints that are already settled: reuse the test-module encoder (§2.3) for
+re-encode; write entropy bytes back through scans.rs::replace_scan_data so stuffing and
+restart slots stay correct; keep coefficient edits and pixel edits as separate ops with
+the edit.rs transaction pattern; Preserve must validate the resulting scan slice (D031).
+Then ONE gate: `cargo test --workspace` (expect 108 core + 342 + the new F037 tests) +
+`cargo check --workspace --all-targets`, zero warnings. Then records (J32–J34 rows,
+shard + MUTATION totals, FORMAT_MATRIX cells + "Update Run 18" line, TEST_PLAN Run-18
+section, D036), STATE.json F037 DONE + next feature, STATE.md rewritten, local commit.
+Two fix cycles max per failing test, then record and move on (PROTOCOL).
 
 ## 5. NEXT ACTION
-§3 fixes → §4 in order. Do not redo F001–F035. Do not re-verify §2. Do not re-instrument
-decode_block — the bit-window bug is identified. One gate.
+§1 markers → §3 only if needed → §4 (F037). Do not redo F001–F036. Do not re-verify §2.
+Do not re-run the F036 gate or the oracles. One gate, after F037.

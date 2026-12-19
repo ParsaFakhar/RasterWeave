@@ -1,17 +1,19 @@
 # INVENTORY — JPEG (JFIF/EXIF, baseline/progressive/arithmetic)
 
-Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,fixture}.rs`
-(F031 parse + F032 editing + F033 scan access done);‌ `decode.rs` planned (F036–F037).
+Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,decode,fixture}.rs`
+(F031 parse + F032 editing + F033 scan access + F036 baseline decode done); coefficient/pixel editing pending (F037).
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
-Ops legend: see core.‬md.︄ Status at Run 15 (2026-12-20): F034 + F035 landed —
-`jpeg/metadata.rs` (APPn/COM listing with family classification and
-payload/body spans, body read/replace with in-transaction length rebuild in
-Preserve, ICC_PROFILE chain reassembly + split/merge write-back, JFIF
-thumbnail read/replace, COM text helpers,⁡ metadata segment insert/delete)
-and `jpeg/progressive.rs` (frame kind + scan-script model,⁯ T.︂81 G.︎1 ordering/
-refinement/coverage audits, DQT/DHT/DAC dependency checks,︆ DHP…EXP levels,
-guarded Ss/Se/Ah/Al edits). 69 jpeg tests (F031 parse + F032 editing + F033
-scan access + F034 metadata + F035 scan script).︄
+Ops legend: see core.md. Status at Run 17 (2026-12-20): F036 landed —
+`jpeg/decode.rs` tolerant baseline Huffman decode: self-contained marker walk
+(consistency with the structural scan map proven by test), DHT/DQT/SOF/SOS,
+dequant → float separable 8×8 IDCT with DC shortcut → nearest/box upsample →
+JFIF/Adobe/grayscale color transforms; planes pre-filled mid-gray so damaged
+scans render partially with jpeg.decode.* issues; power-of-two preview
+downscale inside F013 PreviewLimits; progressive/arithmetic/lossless/
+hierarchical/12-bit → explicit named Unsupported; zune-jpeg differential
+oracle (OPT oracle-jpeg, ±2/px on 5 fixture cases). 87 jpeg tests (F031 parse
++ F032 editing + F033 scan access + F034 metadata + F035 scan script +
+F036 decode; 88 with oracle-jpeg).
 PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
@@ -46,12 +48,12 @@ PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 | J28 | I/G | RSTn markers | restart_marker children (F031); insert/delete/renumber at logical boundaries, never inside FF00; DRI + cycle reported, not enforced (F033) | I R S N D O | IMPLEMENTED |
 | J29 | M | Progressive scan ordering | G.1 dependency audits: DC before AC per component, increasing non-overlapping AC bands, refinement chains (Ah = previous Al, Al = Ah-1), AC scans non-interleaved, baseline/sequential parameter constraints, per-component coverage (missing DC = error, uncoded AC = warning) (F035) | I R S V | IMPLEMENTED |
 | J30 | G | Lossless SOF3 predictors | SOF3/7/11/15 classified as lossless; Ss carries the predictor and is validated as 1..=7 with Se=Ah=Al=0; lossless frames skip the DQT requirement (F035) | I R S V | IMPLEMENTED |
-| J31 | I | Arithmetic-coded scans | preserved opaque like every scan; scan access works on the opaque bytes (F033); DAC table references checked instead of DHT for arithmetic frames (F035); decode strategy F036/D010 | I R S | PARTIAL |
+| J31 | I | Arithmetic-coded scans | preserved opaque like every scan; scan access works on the opaque bytes (F033); DAC table references checked instead of DHT for arithmetic frames (F035); F036 preview reports arithmetic frames as jpeg.decode.unsupported — arithmetic decode deferred (D010/D034) | I R S | PARTIAL |
 | J32 | H/J | DCT coefficients | own entropy decode -> coefficient edit (F037) | I R S | UNIMPLEMENTED |
 | J33 | J | Pixel samples | decode -> explicit re-encode (F037) | I R S | UNIMPLEMENTED |
 | J34 | G | Re-encode params | quality/tables/sampling explicit (F037) | S | UNIMPLEMENTED |
 | J35 | O | EXIF thumbnail (IFD1) | extract/replace/edit via F052 | I R S N D | UNIMPLEMENTED |
 | J36 | U | Malformed variants | bad lengths/counts/tables/truncation -> issues + malformed nodes; every-truncation + garbage totality (F031) | I V | IMPLEMENTED |
 | J37 | B | Round-trip fixture | generated baseline/progressive/metadata/restart/hierarchical fixtures; serialize(parse(b))==b (F031) | X | IMPLEMENTED |
-| J38 | V | Lenient baseline decode | partial renders + issues (F036) | I | UNIMPLEMENTED |
+| J38 | V | Lenient baseline decode | tolerant SOF0/SOF1 8-bit Huffman decode → dequant → float IDCT → upsample → YCbCr/Adobe/RGB/grayscale; mid-gray fill + partial + jpeg.decode.* issues on damaged scans; every-truncation totality; PreviewLimits downscale; zune-jpeg ±2/px oracle (OPT oracle-jpeg); progressive/arithmetic/lossless/hierarchical/12-bit → named Unsupported (F036, D034) | I | IMPLEMENTED |
 | J39 | B | Animation | not a JPEG feature (use APNG/GIF/WebP/HEIF) | — | NOT APPLICABLE |
