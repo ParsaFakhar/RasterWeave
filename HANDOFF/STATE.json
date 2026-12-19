@@ -1,8 +1,8 @@
 {
-  "run": 13,
+  "run": 14,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F033",
-  "next_action": "F033 — jpeg entropy-coded scan data access (new jpeg/scans.rs, follow gif decode.rs read_lzw_stream/replace_lzw_stream pattern): scan payload read/replace/truncate/extend via span-only scan_data nodes (materialize ranges, never duplicate megabytes in the tree); byte-stuffing-aware inspection (FF00 stuffed bytes vs markers vs fill), restart marker manipulation (insert/delete/reorder RSTn inside scans, DRI consistency reported), bit-level edits inside entropy data (core Bits op on scan offsets), multi-scan span mapping (per-SOS scan index). Preserve-mode replacements keep stuffing well-formed; raw mode allows controlled inconsistency. Then records + F034.",
+  "current_feature": "F034",
+  "next_action": "F034 \u2014 JPEG metadata segments: new jpeg/metadata.rs. Typed access to APPn payload families already identified by F031 (JFIF/JFXX, Exif, XMP + extended XMP, ICC, Photoshop/IPTC, FPXR, Adobe, COM): segment listing + payload read/replace (length-consistent in Preserve, D024/D030 analog), JFIF thumbnail read/replace; ICC multi-segment reassembly into one profile + split/merge write-back (APP2 chunk number/total, profile ordering, >255 payload splitting); COM text helpers. Insert/delete/replace metadata segments with T.81 ordering. Then records (J06\u2013J12 rows, MUTATION_INVENTORY, FORMAT_MATRIX metadata cell, TEST_PLAN, DECISIONS) + F035.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -398,8 +398,8 @@
     {
       "id": "F033",
       "name": "jpeg: entropy-coded scan data access",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 33,
       "tier": 1,
       "depends_on": [

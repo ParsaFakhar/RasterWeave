@@ -1,123 +1,131 @@
-# LAST_RUN — notes from the user
+# LAST_RUN.md — Run 14 cut off by usage limit. Run 15 = finish F034.
 
-Previous session (run 13) hit the usage limit at the very START of F033
-(it only read the gif stream-access analog; nothing was written). F031
-AND F032 are both fully DONE, tested, recorded, and committed (d2d696f).
-Do not re-verify F025–F032 beyond the one workspace run below.
+## 0. Read first
+- F033 is DONE, committed and fully recorded. F034's code is WRITTEN but has ONE
+  compile error, NO tests, NO records. That is the whole remaining slice (§3).
+- Run-14 commits are LOCAL: 7e643c8 (session start), 1226953 (F033 code), f5950bb
+  (F033 records), plus a STATE.md resync commit — on top of 1b2ea6a "run 13". I
+  pushed the workspace. Verify §1 markers; if absent, say so in one line and stop.
+- The shell cwd IS the repo root (workspace/project). `cd project` FAILS — this
+  cost Run 14 two calls. Relative paths from cwd, never a cwd argument.
+- Do NOT re-run a session-start baseline. Run 14 verified 108 core + 290 formats /
+  zero warnings, then 108 + 301 after F033. The only uncommitted change is
+  metadata.rs (broken). ONE gate is owed, after the F034 tests (§3 step 3).
 
-## ⚠ STATE.md is STALE — STATE.json is authoritative
-STATE.md was last written at F031 completion and still says "Current
-feature: F032 IN_PROGRESS / Completed F001–F031 / NEXT ACTION F032".
-That is WRONG. STATE.json (committed) says F031 DONE, F032 DONE,
-F033 IN_PROGRESS, current_feature F033. F032 is FINISHED — do NOT redo
-it. Rewrite STATE.md when you next update records.
+## 1. Markers (one batch) + environment
+- jpeg/scans.rs exists with 11 `#[test]`; jpeg/metadata.rs exists (~600 lines, ZERO
+  tests); jpeg/mod.rs has `pub mod metadata;` AND `pub mod scans;`; DECISIONS.md
+  ends at D031; INVENTORY/jpeg.md J27/J28 = IMPLEMENTED; MUTATION_INVENTORY totals
+  136/19/279/3 = 437; STATE.json run=14, current_feature=F034; STATE.md says F033
+  DONE / F034 IN_PROGRESS.
+- `git config user.name "RasterWeave Agent"` + `user.email agent@localhost` (a
+  fresh clone loses it; commits are local only, no push access).
+- TASK.md: `sha256sum HANDOFF/TASK.md` → expect
+  74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a. Run 14 found it
+  CLEAN (the ninth watermark never appeared). If drifted: restore from the newest
+  commit in THIS clone whose TASK.md hashes clean — 9972a37 is NOT in this history,
+  do not reference it — and add a DECISIONS entry. If clean: no restore, no entry.
+- `bash ./init.sh` → cargo/rustc 1.100.1. `export PATH="$HOME/.cargo/bin:$PATH"` in
+  EVERY shell call. python3 available for edit scripts.
+- STATE.json features[F034].status may still say TODO (Run 14 set current_feature
+  but not the status) — set IN_PROGRESS on resume.
 
-## Repo state
-- jpeg/ = {parse,edit,policy,fixture,mod}.rs. NO scans.rs yet (that's F033).
-- All run-13 work is committed; nothing dangling. Run-13 local hashes
-  (1a4ee1c, 10c8a8a, 2d991bb, d2d696f) were squashed by the harness into
-  the "run 13" commit — don't grep for them.
-- F031: run-12's parse.rs/fixture.rs wired (mod.rs/lib.rs/registry.rs;
-  registry test ids now include jpeg@1); compiled clean first try; the
-  ONLY failure was the predicted sof[6]→sof[9] test offset (one-line test
-  fix, parser untouched). 16/16.
-- F032: new edit.rs + policy.rs + JpegAdapter apply/serialize hooks.
-  35/35 jpeg; workspace 108 core + 290 formats plain; zero warnings.
-  (The last full run preceded a comment-only edit to edit.rs — re-run once.)
+## 2. CONFIRMED in Run 14 — do NOT re-verify, re-read or re-test
+F033 (scans.rs is finished; never re-debug it):
+- 11 tests green; semantics recorded in D031. jpeg total = 46 (16 F031 + 19 F032 +
+  11 F033). Workspace after F033: 108 core + 301 formats, zero warnings.
+- A restart marker at logical offset == new data length is LEGAL (trailing
+  restart); RestartBeyondData fires only when offset > len.
+- progressive fixture: scan0 physical 5 / logical 4 ([11,22,FF,33]); scan1 physical
+  4 / logical 2 with RST1 first → sequence_ok FALSE (T.81 B.2.1: a scan's markers
+  start at RST0; reported, never enforced). jpeg_restart_dnl: DRI 4, RST0 → true.
+- ParseOutcome comes from rasterweave_core::adapter — jpeg::parse's import is
+  private (E0603 if you copy it).
+- Preserve validates the resulting scan SLICE (conservative dangling-FF rule,
+  deliberate per D031); Raw/Structural accept anything (D021). Restart slots are
+  kept at logical offsets on replace; fill is dropped on rebuild; bit edits are a
+  single RawReplace growing 1→2 / shrinking 2→1; unchanged bits → Bits noop seq 0.
 
-## Confirmed true — do not re-derive or re-check
-F032 mechanics (jpeg/edit.rs apply_hook = JpegAdapter.apply):
-- Preserve mode intercepts (a) size-changing SetField on a "data" Bytes
-  field under a length-prefixed segment → rebuilds the segment length in
-  ONE apply_many tx (length field first, then data) + resync; (b) Delete/
-  Duplicate/Reorder on a SOS → moves the SOS+scan unit as one Raw tx +
-  resync. Everything else → validate_op → generic engine. Raw/Structural
-  keep generic single-node ops (stale length / orphaned scan = controlled,
-  D021/D030).
-- DHT symbols resize: new len must == sum(l0..l15) else UnsupportedValue
-  (edit the counts first). JFIF thumbnail: len must == 3×x_thumbnail×
-  y_thumbnail (JFXX unconstrained). Same-size data edits = plain SetField.
-- InsertNode label "sos" in Preserve requires bytes = a complete SOS
-  segment (FFDA, len≥2) + ≥1 scan byte; a bare SOS is rejected.
-- SOS unit reorder: `to` = insertion index in the POST-removal child list,
-  validated < pre-move len; to==index → UNLOGGED noop (seq 0). (Unlike
-  gif frames, which logged identity moves.)
-- jpeg.segment_length export policy: Recalculate = segment.span.end −
-  length_field.span.start; Explicit(v) writes v into EVERY segment length
-  (PNG chunk_length precedent); Preserve leaves stale; malformed/trailing/
-  no-length nodes skipped; export-copy only (D021); out-of-range Explicit
-  = Policy error.
-check_order settled rules (D030): SOI first; ≤1 trailing, last; EOI
-required, last EOI ends the file (trailing may follow), earlier EOIs
-tolerated (multi-image); SOS↔scan adjacency; sof*/dhp before first SOS;
-tables before first SOS OR after ANY scan; DNL right after its scan; EXP
-right after DHP.
-  ⚠ Trailing tables after the LAST scan are TOLERATED. A "must sit between
-  scans (require a following SOS)" tightening was tried and REVERTED — it
-  rejected legitimate last-scan deletion (orphaned tables). Don't re-tighten.
-Core APIs (read from source): Editor::new defaults Raw; ed.set_mode(m)
-REBUILDS PolicySet::for_mode(m) (Preserve/Combined→Recalculate default,
-Structural/Raw→Preserve) — policies_mut().mode=X only flips mode and leaves
-stale defaults, so use set_mode for policy tests. SetField on Bytes allows
-ANY length (generic write leaves stale length). ReorderNode: to < pre-move
-len, remove-at-from/insert-at-to, from==to unlogged noop. apply_many = one
-tx with rollback. resolve_path: bare label only when UNIQUE among siblings,
-else label[i]; last segment may be a field. FieldValue::as_u64(),
-Document::len(), NodeFlags.trailing, OpKind (log.rs) all pub;
-Span::checked_end() (no plain end()). FormatAdapter defaults: apply
-Ok(None), serialize materialize, preview failed(Info preview.unavailable).
-JPEG parse facts (still true): big-endian .with_endian(Endian::Big) on all
-U8/U16 (D026); segment spans start at first fill FF; scan_data children are
-span-only Payload (NO Bytes field); FF00 stays in data, FFFF fill, RSTn
-restart_marker children, any other marker ends the scan; EOI→trailing
-verbatim; nested SOI warned+preserved (multi-image deferred); SOF count
-byte at segment offset 9.
-Records: INVENTORY/jpeg.md 19 impl/12 partial/7 unimpl/1 N/A (39);
-MUTATION_INVENTORY totals 134/21/279/3 = 437; gif 28/0/1/1; FORMAT_MATRIX
-JPEG parse/raw/field/serialize YES, compressed/pixel/metadata NO;
-DECISIONS through D030; TEST_PLAN has run-13 F031+F032 entries.
-GIF F027–F030 done: 95 plain / 100 oracle-gif / 101 both (run 12). Oracles
-NOT re-run in run 13 (gif untouched) — don't re-run unless you touch gif
-(the image crate is a heavy cold build).
+JPEG parse/fixture facts (do NOT re-read parse.rs 988l / fixture.rs 264l / edit.rs):
+- Segment layout: [fill FFs][FF][marker][u16 BE length, counts itself][payload].
+  payload start = length-field span end. len_span start = segment.span.start +
+  (segment.span.len - payload.len), 2 bytes. Max payload 65533 (MAX_PAYLOAD).
+- identifier Text values: "JFIF", "JFXX", "Exif\0" (TRAILING NUL — parse stores
+  id[..len-1] of the 6-byte Exif\0\0; metadata.rs ident_of() trims it; do NOT
+  "fix" parse.rs), "ICC_PROFILE", "FPXR", "Photoshop 3.0", "Adobe"; XMP URL
+  contains "xap/1.0", extended XMP "xmp/extension".
+- body start = identifier span end (+2 for ICC numbering). COM has no identifier →
+  body = whole payload. Payload child labels: exif, xmp, extended_xmp,
+  icc_profile, fpxr, photoshop; JFIF/JFXX child "thumbnail".
+- ICC payload = "ICC_PROFILE\0" (12) + number u8 + count u8 + data; max data per
+  chunk 65519 (ICC_CHUNK_DATA). JFIF: 14-byte header, x/y at payload offsets
+  12/13, RGB at 14, Preserve requires 3*x*y.
+- jpeg_metadata() = jfif_app0 + exif_app1 + icc_app2(1,2,[AA;8]) +
+  icc_app2(2,2,[BB;8]) + adobe_app14 + photoshop_app13 + com("hello") + dqt +
+  sof0(8,8) + dht_dc + sos3 + scan_bytes + EOI. jfif_app0 thumbnail is 0×0.
+- Paths: jpeg/app0, jpeg/app1[0..1], jpeg/app2[0..1], jpeg/app13, jpeg/app14,
+  jpeg/com (index among same-label siblings).
+- Length-rebuild transaction (D024/D030 pattern): apply_many([RawReplace(len_span,
+  new_len BE), RawReplace(body_span, bytes)]) then resync_tree — length precedes
+  payload so both spans stay valid. jpeg::edit::validate_op is pub (call it in
+  Preserve before InsertNode/DeleteNode); resync_tree is pub(crate).
+- metadata_segments skips segments with no usable length field (malformed nodes
+  stay byte-preserving, not addressable).
 
-## F033 — next work (NOTHING implemented yet)
-Scope (STATE.json): new jpeg/scans.rs — scan payload read/replace/truncate/
-extend, stuffing-aware inspection, RSTn manipulation, bit-level edits,
-multi-scan span mapping. Design sketch from run-13 thinking (UNVERIFIED —
-not coded/tested; confirm against the source as you build):
-- Pattern = gif/decode.rs read_lzw_stream/replace_lzw_stream (~lines
-  567/583): locate span → RawReplace → resync_tree; they return EditError.
-- Scans = root entropy_coded_data children in order; owning SOS = the
-  preceding sibling.
-- Pure inspect_scan(bytes): classify FF00 (stuffed data), FFFF (fill),
-  FFD0–D7 (RSTn), other FFxx (end/invalid); logical data = destuffed bytes.
-- replace/truncate/extend: Preserve validates the RESULTING scan bytes —
-  every FF followed by 00/FF/D0–D7, no dangling trailing FF, non-empty
-  (empty breaks SOS adjacency); Raw/Structural allow anything.
-- Bit/byte edits on logical data: map logical→physical via inspection;
-  handle stuffing transitions in one tx — byte becomes FF → insert 00
-  after it; a stuffed FF becomes non-FF → remove the 00; then resync.
-- RSTn: delete/insert at data boundaries (never inside an FF00 pair);
-  renumber cycles D0..D7; DRI consistency reported, not enforced.
-- Keep scan payloads span-only (materialize ranges; never store megabyte
-  Bytes fields in the tree).
+metadata.rs design — already decided, do NOT redesign:
+- replace_meta_body: Preserve rebuilds length in-tx; Raw/Structural keep stale
+  length (D021). replace_jfif_thumbnail ALWAYS rebuilds length (it synthesizes
+  the whole payload) — deliberate; Preserve enforces 3*x*y.
+- read_icc_profile: strict — counts must agree, numbering 1..=count after sorting
+  by chunk_number (document order irrelevant); gaps/dups/mismatch → Malformed.
+- write_icc_profile: empty refused; >255 chunks refused; existing ICC must be
+  CONTIGUOUS (one RawReplace over the range; non-contiguous → Unsupported, never
+  silently reordered); none existing → one InsertNode of concatenated segments at
+  the metadata block after SOI.
+- insert_meta_segment: marker 0xE0..=0xEF or 0xFE only; payload >65533 →
+  PayloadTooLarge; index = after SOI's leading APPn/COM block.
+- COM text: lossy UTF-8 read, UTF-8 write (documented). Structured Exif/XMP/IPTC
+  stays F052/F054 — bodies opaque by design (J08/J09/J12 remain PARTIAL).
 
-## Do first, in one batch
-1. Fresh clone has no git identity: set local user.name "RasterWeave Agent",
-   user.email "agent@localhost" before the first commit.
-2. TASK.md hash drift at run boundaries is harness watermarking (9th
-   occurrence expected): restore from 9972a37, verify hash 74e88aee…, add
-   one short DECISIONS entry (next id D031), don't investigate. Bump
-   STATE.json run to 14.
-3. cargo test --workspace once (expect 108 core + 290 formats) + cargo
-   check --workspace --all-targets (zero warnings).
-4. Build F033 (jpeg/scans.rs) per above; wire mod.rs; tests; full
-   workspace; then records (J27/J28 → IMPLEMENTED, J26 note,
-   MUTATION_INVENTORY, FORMAT_MATRIX compressed-access cell, TEST_PLAN,
-   STATE.json AND the stale STATE.md). Then F034.
+Binding gotchas:
+- Editor::new defaults to Raw; guards need set_mode(Preserve). Tree is stale after
+  byte edits → resync_tree (D015). Generic SetField needs endian metadata (D026).
+- Span.len is a FIELD, not a method — that is the compile error (§3).
+- Run 14's gate was cargo test --workspace + cargo check --workspace --all-targets
+  (zero warnings). clippy/fmt were never part of it — follow PROTOCOL, do not
+  invent extra gates.
+- GIF oracles are cfg-gated (oracle-gif / oracle-gif-composite), green since Run
+  12, untouched — do not re-run; a plain green run says nothing about them.
+- Tests are in-crate unit tests (#[cfg(test)] mod tests) with
+  crate::jpeg::fixture::* — no dev-dep restriction. Edit scripts: assert count==1
+  BEFORE writing, temp+rename; new files via quoted heredoc.
 
-Tooling: never issue parallel edit_file calls on the same file — they
-raced and corrupted decode.rs/fixture.rs in run 11. One python script per
-file: assert targets unique, replace, atomic rename. Oracle tests are
-cfg-gated — a green plain run says nothing about them.
-No new requirements; AMENDMENTS empty. Ignore uploads/ (GitHub UI text).
+## 3. Remaining F034 work — exactly this, in order
+1. THE repair: metadata.rs ~line 580, inside replace_jfif_thumbnail:
+   `seg.span.len.checked_sub(seg.payload.len())` → `seg.payload.len` (drop the
+   parens; assert count==1). Then `cargo check -p rasterweave-formats`. If more
+   errors surface they are in metadata.rs only — everything else compiled clean
+   before it was added. Do not touch scans.rs or any other module.
+2. Append the test module (~10 tests): segment listing/kinds/bodies on
+   jpeg_metadata; COM body replace in Preserve (length 16, reparse clean, undo)
+   vs Raw stale length; insert/delete segment + bad-marker and oversize-payload
+   refusals; ICC reassembly (AA×8+BB×8, chunks 2); ICC count mismatch → Malformed;
+   write_icc_profile 70000 bytes → 2 chunks (65519+4481), 2→1 contiguous replace,
+   non-contiguous refusal; JFIF thumbnail None at 0×0 → 2×2 (12 bytes) round-trip
+   + size-mismatch refusal; COM text; NotMetadata (jpeg/dqt, unknown path) +
+   NoTree. Dev loop: `cargo test -p rasterweave-formats jpeg::metadata` (filtered).
+3. ONE gate: cargo test --workspace (expect 108 core + 301 formats + the new
+   metadata tests) + cargo check --workspace --all-targets, zero warnings. No
+   other full-suite runs this slice.
+4. Records: INVENTORY/jpeg.md J07–J12 per what landed (J10 ICC → IMPLEMENTED;
+   J08/J09/J12 stay PARTIAL, notes updated); recount the shard (currently
+   21/10/7/1 = 39) and MUTATION totals (currently 136/19/279/3 = 437);
+   FORMAT_MATRIX JPEG metadata cell + update line; TEST_PLAN new Run-15 section;
+   DECISIONS D032 (the metadata semantics in §2); STATE.json F034 DONE/passes +
+   F035 next; STATE.md rewritten whole. Commit locally (feat(jpeg): … /
+   docs(handoff): …).
+5. Then F035 (progressive/multi-scan structures) if budget allows — its own
+   slice, its own gate. Do not start it before F034 is committed.
+
+## 4. NEXT ACTION
+§3 in order. Do not redo F001–F033. Do not re-verify anything in §2. One gate.

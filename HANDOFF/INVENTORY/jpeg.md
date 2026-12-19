@@ -1,12 +1,14 @@
 # INVENTORY — JPEG (JFIF/EXIF, baseline/progressive/arithmetic)
 
-Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,fixture}.rs`
-(F031 parse + F032 editing done); `decode.rs` planned (F033–F037).
+Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,fixture}.rs`
+(F031 parse + F032 editing + F033 scan access done); `decode.rs` planned (F036–F037).
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
-Ops legend: see core.md. Status at Run 13 (2026-12-18): F032 landed — typed
-SetField on every F031 schema; Preserve-mode length-consistent payload
-resizes (D024/D026 analog); T.81 segment ordering; SOS+scan unit
-delete/duplicate/reorder; `jpeg.segment_length` export policy (35 jpeg tests).
+Ops legend: see core.md. Status at Run 14 (2026-12-20): F033 landed —
+stuffing-aware scan layout (Data/Stuffed/Fill/Restart + destuffed logical
+view), raw/logical scan read/replace/truncate/extend, bit edits with
+in-transaction stuffing transitions, RSTn insert/delete/renumber, multi-scan
+mapping + DRI reporting (46 jpeg tests; F031 parse + F032 editing were
+already done).
 PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
@@ -36,12 +38,12 @@ PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 | J23 | F | DNL | number_of_lines field + edit + length audit (F031/F032) | I R S N D | IMPLEMENTED |
 | J24 | G/E | SOS selectors | component selectors + DC/AC table bit edits + count audit (F031/F032) | I R S N D | IMPLEMENTED |
 | J25 | G | Ss/Se/Ah/Al | spectral selection + successive approximation field/bit edits (F031/F032); progressive scan dependency validation F035 | I R S V | IMPLEMENTED |
-| J26 | I | Entropy-coded scan spans | per-scan entropy_coded_data span-only payload (no Bytes field); raw S/T via core; SOS+scan unit delete/dup/reorder in Preserve (F031/F032) | I R S T | IMPLEMENTED |
-| J27 | I | FF00 byte stuffing | FF00 stays in scan data; stuffing-aware walk (F031); stuffing-aware inspection/edit API F033 | I R S B | PARTIAL |
-| J28 | I/G | RSTn markers | restart_marker children inside scans (F031); manipulation F033 | I R S N D O | PARTIAL |
+| J26 | I | Entropy-coded scan spans | per-scan entropy_coded_data span-only payload (no Bytes field); raw/logical read-replace-truncate-extend + bit edits (F031/F033); SOS+scan unit delete/dup/reorder in Preserve (F032) | I R S B T | IMPLEMENTED |
+| J27 | I | FF00 byte stuffing | FF00 stays in scan data; stuffing-aware walk (F031); item layout + destuffed logical view, re-stuffing on replace, bit edits add/drop the 00 escape in one op (F033) | I R S B | IMPLEMENTED |
+| J28 | I/G | RSTn markers | restart_marker children (F031); insert/delete/renumber at logical boundaries, never inside FF00; DRI + cycle reported, not enforced (F033) | I R S N D O | IMPLEMENTED |
 | J29 | M | Progressive scan ordering | scan sequence dependencies (F035) | I O | UNIMPLEMENTED |
 | J30 | G | Lossless SOF3 predictors | predictor selection semantics (F035) | I R S | UNIMPLEMENTED |
-| J31 | I | Arithmetic-coded scans | preserved opaque like every scan (F031); decode strategy F036/D010 | I R S | PARTIAL |
+| J31 | I | Arithmetic-coded scans | preserved opaque like every scan; scan access works on the opaque bytes (F033); decode strategy F036/D010 | I R S | PARTIAL |
 | J32 | H/J | DCT coefficients | own entropy decode -> coefficient edit (F037) | I R S | UNIMPLEMENTED |
 | J33 | J | Pixel samples | decode -> explicit re-encode (F037) | I R S | UNIMPLEMENTED |
 | J34 | G | Re-encode params | quality/tables/sampling explicit (F037) | S | UNIMPLEMENTED |

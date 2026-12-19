@@ -11,15 +11,26 @@
 //!   T.81 segment ordering, SOS+scan unit delete/duplicate/reorder.
 //! - `policy` (F032): `jpeg.segment_length` export-time recalculation
 //!   (Recalculate/Preserve/Explicit; fixups touch only the export copy, D021).
+//! - `metadata` (F034): APPn/COM listing + payload/body read-replace,
+//!   insert/delete, ICC chain reassembly + write-back, JFIF thumbnail and
+//!   COM text helpers.
+//! - `scans` (F033): span-only entropy-coded scan access — total
+//!   stuffing-aware layout, raw/logical read/replace/truncate/extend, bit
+//!   edits with in-transaction stuffing transitions, RSTn insert/delete/
+//!   renumber, multi-scan mapping + DRI reporting.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
-//! decoding never gates editing (TASK 3.12). Scan-data access arrives with
-//! F033, metadata features F034/F052–F054, progressive structures F035,
-//! tolerant decode F036, coefficient/pixel editing F037.
+//! decoding never gates editing (TASK 3.12). `scans` (F033) adds
+//! stuffing-aware scan inspection, raw/logical scan access, bit edits and
+//! restart-marker manipulation; metadata features F034/F052–F054,
+//! progressive structures F035, tolerant decode F036, coefficient/pixel
+//! editing F037.
 
 pub mod edit;
+pub mod metadata;
 pub mod parse;
 pub mod policy;
+pub mod scans;
 
 #[cfg(test)]
 mod fixture;
