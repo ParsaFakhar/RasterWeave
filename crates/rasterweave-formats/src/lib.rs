@@ -21,9 +21,11 @@ pub mod gif;
 pub mod jpeg;
 pub mod png;
 pub mod registry;
+pub mod webp;
 
 pub use bmp::BmpAdapter;
 pub use gif::GifAdapter;
 pub use jpeg::JpegAdapter;
 pub use png::PngAdapter;
 pub use registry::default_registry;
+pub use webp::WebpAdapter;

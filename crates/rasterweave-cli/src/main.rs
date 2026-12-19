@@ -1,13 +1,13 @@
-//! RasterWeave CLI — foundation, raw and structural commands (F038–F040,
-//! HANDOFF/ARCHITECTURE.md §8).
+//! RasterWeave CLI — foundation, raw, structural and session commands
+//! (F038–F041, HANDOFF/ARCHITECTURE.md §8).
 //!
 //! Landed here: `info`, `sniff`, `tree`, `hex`, `get`, `export`,
 //! `raw replace|insert|delete|bits|extract|move|truncate|extend`, `diff`,
-//! `set`, `struct insert|delete|dup|reorder`, `validate`,
+//! `set`, `struct insert|delete|dup|reorder`, `validate`, `mutate`,
+//! `session save|replay|export|import|compare`, `preview`,
 //! with global `--mode`, `--recalc`, `--json`, `--format`. Later features
-//! extend the same surface: `preview`,
-//! `mutate`, `session` (F041/F082+). All commands call the same core APIs as
-//! the UI — no engine logic lives in this crate.
+//! extend the same surface (persistent CLI sessions: F082+). All commands
+//! call the same core APIs as the UI — no engine logic lives in this crate.
 //!
 //! Exit codes: 0 success, 1 runtime error (message on stderr), 2 usage error
 //! (clap). Edits/exports never overwrite the input unless `--in-place`.
@@ -16,6 +16,7 @@
 
 mod cmds;
 mod load;
+mod png_out;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -60,8 +61,9 @@ impl From<ModeArg> for ValidityMode {
     version,
     about = "RasterWeave — image mutation and format-structure editing engine",
     long_about = "Inspect and edit image files losslessly at the byte and structure level.\n\
-                  Commands: info, sniff, tree, hex, get, export, raw, diff.\n\
-                  Structural editing (set/struct/validate) lands with F040."
+                  Commands: info, sniff, tree, hex, get, export, raw, diff,\n\
+                  set, struct insert|delete|dup|reorder, validate, mutate,\n\
+                  session save|replay|export|import|compare, preview."
 )]
 pub(crate) struct Cli {
     /// Validity/consistency mode (affects export and edit commands).
@@ -124,7 +126,8 @@ pub(crate) enum Command {
         file: PathBuf,
         path: String,
         /// New value: integer (0x ok), float, text, or hex for byte fields
-        /// (prefix hex:/text: to disambiguate).
+        /// (prefix hex:/text: to disambiguate). Negative numbers allowed.
+        #[arg(allow_hyphen_values = true)]
         value: String,
         #[command(flatten)]
         dest: DestArgs,
@@ -136,6 +139,37 @@ pub(crate) enum Command {
     },
     /// Report parse validation status + issues without editing (F040).
     Validate { file: PathBuf },
+    /// Seeded, reproducible mutation (F041): generate + apply ops.
+    Mutate {
+        file: PathBuf,
+        /// RNG seed (decimal or 0x hex); same seed + input = same ops.
+        #[arg(long)]
+        seed: String,
+        /// How many ops to generate (fewer may apply if targets run out).
+        #[arg(long, default_value = "8")]
+        ops: String,
+        /// Restrict to a strategy (repeatable): field_jitter, enum_sweep,
+        /// structure_shuffle, structure_duplicate, structure_drop,
+        /// bit_flips, payload_corruption. Default: all, weight 1.
+        #[arg(long = "strategy")]
+        strategies: Vec<String>,
+        /// Also capture a replayable session JSON (edit-log state).
+        #[arg(long)]
+        session: Option<PathBuf>,
+        #[command(flatten)]
+        dest: DestArgs,
+    },
+    /// Mutation-session tools (F041): save/replay/export/import/compare.
+    Session {
+        #[command(subcommand)]
+        cmd: SessionCmd,
+    },
+    /// Best-effort decoded preview written as a PNG (F041).
+    Preview {
+        file: PathBuf,
+        #[command(flatten)]
+        dest: DestArgs,
+    },
 }
 
 /// Byte input for raw ops: exactly one of --hex / --from-file.
@@ -323,6 +357,66 @@ pub(crate) enum StructCmd {
     },
 }
 
+#[derive(Subcommand)]
+pub(crate) enum SessionCmd {
+    /// Capture a seeded mutation of <file> as session JSON (no image written).
+    Save {
+        file: PathBuf,
+        /// RNG seed (decimal or 0x hex).
+        #[arg(long)]
+        seed: String,
+        /// How many ops to generate.
+        #[arg(long, default_value = "8")]
+        ops: String,
+        /// Restrict to a strategy (repeatable); default: all, weight 1.
+        #[arg(long = "strategy")]
+        strategies: Vec<String>,
+        /// Session JSON destination (must not be the input file).
+        #[arg(short = 'o', long)]
+        output: PathBuf,
+    },
+    /// Replay a session against the original; report hash match + warnings.
+    Replay {
+        original: PathBuf,
+        session: PathBuf,
+        /// Proceed despite an original-hash mismatch (explicit warning).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Replay a session and write the reconstructed modified bytes.
+    Export {
+        session: PathBuf,
+        /// The original input the session was recorded against.
+        #[arg(long)]
+        original: PathBuf,
+        /// Proceed despite an original-hash mismatch (explicit warning).
+        #[arg(long)]
+        force: bool,
+        /// Destination for the modified bytes (not the original file).
+        #[arg(short = 'o', long)]
+        output: PathBuf,
+    },
+    /// Load + schema-check a session and report its summary (read-only).
+    Import { session: PathBuf },
+    /// Compare two sessions: ops always, bytes when originals are supplied.
+    Compare {
+        a: PathBuf,
+        b: PathBuf,
+        /// Original file shared by both sessions (when hashes match).
+        #[arg(long)]
+        original: Option<PathBuf>,
+        /// Original for session A (overrides --original).
+        #[arg(long = "original-a")]
+        original_a: Option<PathBuf>,
+        /// Original for session B (overrides --original).
+        #[arg(long = "original-b")]
+        original_b: Option<PathBuf>,
+        /// Replay despite original-hash mismatches (explicit warnings).
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 /// Parse a decimal or 0x-prefixed integer (offsets, lengths, explicit values).
 pub(crate) fn parse_int(s: &str) -> CliResult<u64> {
     let t = s.trim();
@@ -393,6 +487,11 @@ pub(crate) fn execute(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> i3
         Command::Set { file, path, value, dest } => cmds::set(cli, file, path, value, dest, out),
         Command::Struct { cmd } => cmds::struct_cmd(cli, cmd, out),
         Command::Validate { file } => cmds::validate(cli, file, out),
+        Command::Mutate { file, seed, ops, strategies, session, dest } => {
+            cmds::mutate(cli, file, seed, ops, strategies, session.as_deref(), dest, out)
+        }
+        Command::Session { cmd } => cmds::session_cmd(cli, cmd, out),
+        Command::Preview { file, dest } => cmds::preview(cli, file, dest, out),
     };
     match result {
         Ok(()) => 0,

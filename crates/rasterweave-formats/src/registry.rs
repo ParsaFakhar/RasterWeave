@@ -11,6 +11,7 @@ use crate::bmp::BmpAdapter;
 use crate::gif::GifAdapter;
 use crate::jpeg::JpegAdapter;
 use crate::png::PngAdapter;
+use crate::webp::WebpAdapter;
 
 /// The default registry with all implemented adapters, in registration
 /// (tie-break) order. More adapters register here as their features land.
@@ -24,6 +25,8 @@ pub fn default_registry() -> AdapterRegistry {
     registry.register(Box::new(GifAdapter)).expect("unique gif@1 id");
     // F031: JPEG/JFIF.
     registry.register(Box::new(JpegAdapter)).expect("unique jpeg@1 id");
+    // F042: WebP RIFF container.
+    registry.register(Box::new(WebpAdapter)).expect("unique webp@1 id");
     registry
 }
 
@@ -34,7 +37,7 @@ mod tests {
     #[test]
     fn default_registry_detects_png() {
         let r = default_registry();
-        assert_eq!(r.ids(), vec!["png@1".to_string(), "bmp@1".to_string(), "gif@1".to_string(), "jpeg@1".to_string()]);
+        assert_eq!(r.ids(), vec!["png@1".to_string(), "bmp@1".to_string(), "gif@1".to_string(), "jpeg@1".to_string(), "webp@1".to_string()]);
         let d = r.detect(b"\x89PNG\r\n\x1a\n");
         assert_eq!(d.chosen.as_deref(), Some("png@1"));
         // Unknown input: no match, raw editing unaffected.

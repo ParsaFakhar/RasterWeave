@@ -849,7 +849,9 @@ fn set_text_field_latin1() {
     let v = run_json(&[
         "--json", "--mode", "preserve", "set", p, &text, "world", "-o", o.to_str().unwrap(),
     ]);
-    assert_eq!(v["kind"], "set_field");
+    // The PNG adapter lowers Latin-1 text sets to a raw replace (F017),
+    // so the reported op kind is the lowered one.
+    assert_eq!(v["kind"], "replace");
     assert_eq!(v["validation"]["status"], "Valid");
     let out = fs::read(&o).unwrap();
     assert!(out.windows(5).any(|w| w == b"world"));
@@ -864,10 +866,16 @@ fn set_bytes_field_bftype() {
     let p = f.to_str().unwrap();
     let bftype = field_path(&bmp, "bmp@1", "bfType");
 
-    // Bare text goes through the BMP adapter's bfType ergonomics.
+    // Bare non-hex text goes through the BMP adapter's bfType ergonomics
+    // (F025; lowered to a raw replace, so the reported kind is "replace").
+    let o = dir.0.join("bm.bmp");
+    let v = run_json(&["--json", "set", p, &bftype, "BM", "-o", o.to_str().unwrap()]);
+    assert_eq!(v["kind"], "replace");
+    assert_eq!(&fs::read(&o).unwrap()[..2], b"BM");
+
+    // "BA" is itself a valid hex string, so forcing text needs text:.
     let o = dir.0.join("ba.bmp");
-    let v = run_json(&["--json", "set", p, &bftype, "BA", "-o", o.to_str().unwrap()]);
-    assert_eq!(v["kind"], "set_field");
+    run_json(&["--json", "set", p, &bftype, "text:BA", "-o", o.to_str().unwrap()]);
     assert_eq!(&fs::read(&o).unwrap()[..2], b"BA");
 
     // Explicit hex: prefix writes raw bytes.
@@ -885,7 +893,8 @@ fn struct_insert_png_chunk() {
     let o = dir.0.join("out.png");
     let v = run_json(&[
         "--json", "--mode", "preserve", "struct", "insert", f.to_str().unwrap(),
-        "--parent", "png", "--index", "1", "--label", "tEXt",
+        // Root child 0 is the signature node; index 2 = right after IHDR.
+        "--parent", "png", "--index", "2", "--label", "tEXt",
         "--hex", &hex_string(&chunk), "-o", o.to_str().unwrap(),
     ]);
     assert_eq!(v["kind"], "insert_node");
@@ -984,4 +993,309 @@ fn struct_bad_index_and_unknown_format() {
     ]);
     assert_eq!(code, 1);
     assert!(err.contains("--format"), "{err}");
+}
+
+// ---- F041: mutate / session / preview -------------------------------------
+
+#[test]
+fn mutate_seed_reproducible() {
+    let dir = TempDir::new();
+    let bmp = bmp_2x2();
+    let f = dir.file("img.bmp", &bmp);
+    let p = f.to_str().unwrap();
+    let o1 = dir.0.join("m1.bmp");
+    let o2 = dir.0.join("m2.bmp");
+    let v1 = run_json(&["--json", "mutate", p, "--seed", "42", "--ops", "6", "-o", o1.to_str().unwrap()]);
+    let v2 = run_json(&["--json", "mutate", p, "--seed", "0x2a", "--ops", "6", "-o", o2.to_str().unwrap()]);
+    assert_eq!(v1["seed"], 42);
+    assert_eq!(v1["applied_ops"], v1["steps"].as_array().unwrap().len());
+    assert!(v1["applied_ops"].as_u64().unwrap() >= 1);
+    assert_eq!(fs::read(&o1).unwrap(), fs::read(&o2).unwrap());
+    assert_eq!(v1["sha256"], v2["sha256"]);
+    assert!(v1["validation"].is_object());
+    assert_eq!(fs::read(&f).unwrap(), bmp); // input untouched
+}
+
+#[test]
+fn mutate_strategy_and_session_capture() {
+    let dir = TempDir::new();
+    let png = png_2x2();
+    let f = dir.file("img.png", &png);
+    let p = f.to_str().unwrap();
+    let o = dir.0.join("m.png");
+    let s = dir.0.join("m.rws.json");
+    let v = run_json(&[
+        "--json", "mutate", p, "--seed", "7", "--ops", "3", "--strategy", "bit_flips",
+        "--session", s.to_str().unwrap(), "-o", o.to_str().unwrap(),
+    ]);
+    for step in v["steps"].as_array().unwrap() {
+        assert_eq!(step["strategy"], "bit_flips");
+    }
+    let sess = rasterweave_core::session::SessionFile::load(&s).unwrap();
+    assert_eq!(sess.seed, Some(7));
+    assert_eq!(sess.original.sha256, sha256_hex(&png));
+    assert!(!sess.ops.is_empty());
+    // The session records the edit-log state; replay reproduces it exactly.
+    let arc: std::sync::Arc<[u8]> = png.clone().into();
+    let replay = rasterweave_core::session::replay(&sess, arc, false).unwrap();
+    assert!(replay.hash_match);
+}
+
+#[test]
+fn mutate_bad_strategy_ops_and_unknown() {
+    let dir = TempDir::new();
+    let f = dir.file("img.bmp", &bmp_2x2());
+    let p = f.to_str().unwrap();
+    let o = dir.0.join("m.bmp");
+    let op = o.to_str().unwrap();
+    let (code, _, err) = run(&["mutate", p, "--seed", "1", "--strategy", "nope", "-o", op]);
+    assert_eq!(code, 1);
+    assert!(err.contains("unknown strategy"), "{err}");
+    let (code, _, err) = run(&["mutate", p, "--seed", "1", "--ops", "0", "-o", op]);
+    assert_eq!(code, 1);
+    assert!(err.contains("at least 1"), "{err}");
+    let blob = dir.file("blob.dat", b"no magic here");
+    let (code, _, err) = run(&["mutate", blob.to_str().unwrap(), "--seed", "1", "-o", op]);
+    assert_eq!(code, 1);
+    assert!(err.contains("--format"), "{err}");
+    // session path may not clobber the output image
+    let (code, _, err) = run(&["mutate", p, "--seed", "1", "--session", op, "-o", op]);
+    assert_eq!(code, 1);
+    assert!(err.contains("session path"), "{err}");
+    assert!(!o.exists());
+}
+
+#[test]
+fn session_save_and_import() {
+    let dir = TempDir::new();
+    let bmp = bmp_2x2();
+    let f = dir.file("img.bmp", &bmp);
+    let p = f.to_str().unwrap();
+    let s = dir.0.join("run.rws.json");
+    let v = run_json(&["--json", "session", "save", p, "--seed", "9", "--ops", "4", "-o", s.to_str().unwrap()]);
+    assert_eq!(v["seed"], 9);
+    assert!(v["ops"].as_u64().unwrap() >= 1);
+    assert_eq!(v["original"]["sha256"], sha256_hex(&bmp));
+    let imp = run_json(&["--json", "session", "import", s.to_str().unwrap()]);
+    assert_eq!(imp["schema_version"], 1);
+    assert_eq!(imp["seed"], 9);
+    assert_eq!(imp["original"]["sha256"], sha256_hex(&bmp));
+    let (code, out, err) = run(&["session", "import", s.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("schema"), "{out}");
+    assert!(out.contains("ops:"), "{out}");
+    // the session JSON must not overwrite the input image
+    let (code, _, err) = run(&["session", "save", p, "--seed", "1", "-o", p]);
+    assert_eq!(code, 1);
+    assert!(err.contains("--in-place"), "{err}");
+    assert_eq!(fs::read(&f).unwrap(), bmp);
+}
+
+#[test]
+fn session_replay_match_mismatch_and_force() {
+    let dir = TempDir::new();
+    let bmp = bmp_2x2();
+    let f = dir.file("img.bmp", &bmp);
+    let p = f.to_str().unwrap();
+    let s = dir.0.join("run.rws.json");
+    run_json(&["--json", "session", "save", p, "--seed", "3", "--ops", "3", "-o", s.to_str().unwrap()]);
+    let v = run_json(&["--json", "session", "replay", p, s.to_str().unwrap()]);
+    assert_eq!(v["hash_match"], true);
+    assert_eq!(v["forced"], false);
+    // Same length, different bytes: ops still apply, but the hash differs.
+    let mut other = bmp.clone();
+    other[60] ^= 0xff;
+    let fo = dir.file("other.bmp", &other);
+    let (code, _, err) = run(&["session", "replay", fo.to_str().unwrap(), s.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(err.contains("hash mismatch"), "{err}");
+    let v = run_json(&["--json", "session", "replay", fo.to_str().unwrap(), s.to_str().unwrap(), "--force"]);
+    assert_eq!(v["forced"], true);
+    assert!(!v["warnings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn session_export_writes_replayed_bytes() {
+    let dir = TempDir::new();
+    let bmp = bmp_2x2();
+    let f = dir.file("img.bmp", &bmp);
+    let p = f.to_str().unwrap();
+    let s = dir.0.join("run.rws.json");
+    let saved = run_json(&["--json", "session", "save", p, "--seed", "5", "--ops", "4", "-o", s.to_str().unwrap()]);
+    let o = dir.0.join("out.bmp");
+    let v = run_json(&["--json", "session", "export", s.to_str().unwrap(), "--original", p, "-o", o.to_str().unwrap()]);
+    assert_eq!(v["hash_match"], true);
+    assert_eq!(v["sha256"], saved["modified"]["sha256"]);
+    assert_eq!(sha256_hex(&fs::read(&o).unwrap()), saved["modified"]["sha256"].as_str().unwrap());
+    let (code, _, err) = run(&["session", "export", s.to_str().unwrap(), "--original", p, "-o", p]);
+    assert_eq!(code, 1);
+    assert!(err.contains("--in-place"), "{err}");
+    assert_eq!(fs::read(&f).unwrap(), bmp);
+}
+
+#[test]
+fn session_compare_ops_and_bytes() {
+    let dir = TempDir::new();
+    let f = dir.file("img.bmp", &bmp_2x2());
+    let p = f.to_str().unwrap();
+    let sa = dir.0.join("a.rws.json");
+    let sb = dir.0.join("b.rws.json");
+    run_json(&["--json", "session", "save", p, "--seed", "1", "--ops", "4", "-o", sa.to_str().unwrap()]);
+    run_json(&["--json", "session", "save", p, "--seed", "2", "--ops", "4", "-o", sb.to_str().unwrap()]);
+    let v = run_json(&["--json", "session", "compare", sa.to_str().unwrap(), sb.to_str().unwrap(), "--original", p]);
+    assert_eq!(v["same_original"], true);
+    assert!(v["byte_diff"].is_object());
+    assert!(v["a_ops"].as_u64().unwrap() >= 1);
+    // Without originals: ops-level comparison + explicit note, no byte diff.
+    let v = run_json(&["--json", "session", "compare", sa.to_str().unwrap(), sb.to_str().unwrap()]);
+    assert!(v["byte_diff"].is_null());
+    assert!(v["note"].as_str().unwrap().contains("--original"));
+    assert_eq!(v["same_original"], true);
+    // A session compared with itself is fully equal.
+    let v = run_json(&["--json", "session", "compare", sa.to_str().unwrap(), sa.to_str().unwrap(), "--original", p]);
+    assert_eq!(v["ops_equal"], true);
+    assert_eq!(v["same_modified"], true);
+}
+
+#[test]
+fn session_import_bad_schema_and_json() {
+    let dir = TempDir::new();
+    let f = dir.file("img.bmp", &bmp_2x2());
+    let s = dir.0.join("ok.rws.json");
+    run_json(&["--json", "session", "save", f.to_str().unwrap(), "--seed", "1", "--ops", "2", "-o", s.to_str().unwrap()]);
+    let mut v: Value = serde_json::from_str(&fs::read_to_string(&s).unwrap()).unwrap();
+    v["schema_version"] = serde_json::json!(99);
+    let bad = dir.file("bad.rws.json", v.to_string().as_bytes());
+    let (code, _, err) = run(&["session", "import", bad.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(err.contains("schema"), "{err}");
+    let junk = dir.file("junk.rws.json", b"not json");
+    let (code, _, err) = run(&["session", "import", junk.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(err.contains("JSON"), "{err}");
+}
+
+#[test]
+fn preview_bmp_writes_valid_png() {
+    let dir = TempDir::new();
+    let bmp = bmp_2x2();
+    let f = dir.file("img.bmp", &bmp);
+    let o = dir.0.join("p.png");
+    let v = run_json(&["--json", "preview", f.to_str().unwrap(), "-o", o.to_str().unwrap()]);
+    assert_eq!(v["width"], 2);
+    assert_eq!(v["height"], 2);
+    assert_eq!(v["partial"], false);
+    let png = fs::read(&o).unwrap();
+    let registry = default_registry();
+    let parsed = registry.parse("png@1", &png, &Limits::default()).unwrap();
+    assert_eq!(parsed.status(), rasterweave_core::validation::ValidationStatus::Valid);
+    // Round trip: decoding our PNG yields exactly the BMP preview pixels.
+    let lim = rasterweave_core::preview::PreviewLimits::default();
+    let bmp_doc = rasterweave_core::ops::Editor::new(bmp.clone().into());
+    let expected = rasterweave_core::preview::guarded_preview(
+        registry.get("bmp@1").unwrap(), bmp_doc.document(), &lim,
+    ).image.expect("bmp preview");
+    let png_doc = rasterweave_core::ops::Editor::new(png.into());
+    let got = rasterweave_core::preview::guarded_preview(
+        registry.get("png@1").unwrap(), png_doc.document(), &lim,
+    ).image.expect("our PNG must decode");
+    assert_eq!(got.rgba, expected.rgba);
+}
+
+#[test]
+fn preview_png_encoder_multiblock_roundtrip() {
+    // 300×200 RGBA → 200*(1+1200) = 240200 raw bytes → 4 stored zlib blocks.
+    let (w, h) = (300u32, 200u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for i in 0..(w * h) {
+        let b = (i % 251) as u8;
+        rgba.extend_from_slice(&[b, ((i + 1) % 251) as u8, ((i + 2) % 251) as u8, 255]);
+    }
+    let png = crate::png_out::encode_png(w, h, &rgba).unwrap();
+    let registry = default_registry();
+    let parsed = registry.parse("png@1", &png, &Limits::default()).unwrap();
+    assert_eq!(parsed.status(), rasterweave_core::validation::ValidationStatus::Valid);
+    let doc = rasterweave_core::ops::Editor::new(png.into());
+    let out = rasterweave_core::preview::guarded_preview(
+        registry.get("png@1").unwrap(), doc.document(),
+        &rasterweave_core::preview::PreviewLimits::default(),
+    );
+    assert!(!out.partial, "{:?}", out.issues);
+    assert_eq!(out.image.unwrap().rgba, rgba);
+    // Buffer/dimension mismatches are explicit errors.
+    assert!(crate::png_out::encode_png(0, 5, &[]).is_err());
+    assert!(crate::png_out::encode_png(2, 2, &[0; 15]).is_err());
+}
+
+#[test]
+fn preview_broken_png_reports_explicitly() {
+    let dir = TempDir::new();
+    let mut png = png_2x2();
+    let idat = png.windows(4).position(|w| w == b"IDAT").unwrap();
+    png[idat + 4] ^= 0xff; // corrupt the first zlib byte inside IDAT
+    let f = dir.file("bad.png", &png);
+    let o = dir.0.join("p.png");
+    let (code, out, err) = run(&["preview", f.to_str().unwrap(), "-o", o.to_str().unwrap()]);
+    if code == 0 {
+        assert!(out.contains("partial"), "{out}"); // partial image, explicitly flagged
+        assert!(o.exists());
+    } else {
+        assert_eq!(code, 1);
+        assert!(err.contains("preview failed"), "{err}");
+        assert!(!o.exists());
+    }
+}
+
+#[test]
+fn preview_unknown_format_errors() {
+    let dir = TempDir::new();
+    let f = dir.file("blob.dat", b"no magic here");
+    let o = dir.0.join("p.png");
+    let (code, _, err) = run(&["preview", f.to_str().unwrap(), "-o", o.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(err.contains("--format"), "{err}");
+    assert!(!o.exists());
+}
+
+#[test]
+fn end_to_end_session_pipeline() {
+    let dir = TempDir::new();
+    let png = png_2x2();
+    let f = dir.file("img.png", &png);
+    let p = f.to_str().unwrap();
+    let mutated = dir.0.join("m.png");
+    let sess = dir.0.join("m.rws.json");
+    let m = run_json(&[
+        "--json", "mutate", p, "--seed", "11", "--ops", "5",
+        "--session", sess.to_str().unwrap(), "-o", mutated.to_str().unwrap(),
+    ]);
+    assert!(m["applied_ops"].as_u64().unwrap() >= 1);
+    let r = run_json(&["--json", "session", "replay", p, sess.to_str().unwrap()]);
+    assert_eq!(r["hash_match"], true);
+    let exported = dir.0.join("e.png");
+    let e = run_json(&["--json", "session", "export", sess.to_str().unwrap(), "--original", p, "-o", exported.to_str().unwrap()]);
+    assert_eq!(e["hash_match"], true);
+    let d = run_json(&["--json", "diff", p, exported.to_str().unwrap()]);
+    assert_eq!(d["identical"], false);
+    // Mutation may destroy the signature: validate then reports the
+    // unknown-format error explicitly (same best-effort ethos as preview).
+    let (code, out, err) = run(&["--json", "validate", exported.to_str().unwrap()]);
+    if code == 0 {
+        let val: Value = serde_json::from_str(&out).unwrap();
+        assert!(val["status"].is_string());
+    } else {
+        assert_eq!(code, 1);
+        assert!(err.contains("--format"), "{err}");
+    }
+    // Preview of a mutated file is best-effort: success OR explicit failure.
+    let prev = dir.0.join("p.png");
+    let (code, out, err) = run(&["preview", exported.to_str().unwrap(), "-o", prev.to_str().unwrap()]);
+    if code == 0 {
+        assert!(out.contains("preview"), "{out}");
+        assert!(prev.exists());
+    } else {
+        assert_eq!(code, 1);
+        // Decode failure OR unrecognizable input — both explicit, never a panic.
+        assert!(err.contains("preview failed") || err.contains("--format"), "{err}");
+    }
 }

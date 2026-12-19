@@ -1,1131 +1,1131 @@
 {
-  "run": 19,
-  "phase": "IMPLEMENTATION",
-  "current_feature": "F040",
-  "next_action": "F040 IN_PROGRESS (run 19): implementing set + struct insert|delete|dup|reorder. Next: read set_field/insert_node lowering + adapter apply impls; add Set/Struct commands (initial tree attached; adapter.apply dispatch then editor.apply; F039 pipeline for serialize+validation); tests; ONE gate; records D040 + commit.",
-  "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
-  "features": [
-    {
-      "id": "F001",
-      "name": "Repository assessment, current-practice research, architecture, and implementation roadmap",
-      "status": "DONE",
-      "passes": true,
-      "priority": 1,
-      "tier": 0,
-      "depends_on": [],
-      "description": "Run 1 only: inspect the existing repository; research current Rust, Cargo, parser, binary-editing, image-format, CLI, and GUI practices; make and document architecture and dependency decisions; create the Cargo workspace and crate skeletons; populate the complete implementation feature list. Do not implement product functionality."
-    },
-    {
-      "id": "F002",
-      "name": "core: original buffer + piece-table document model",
-      "status": "DONE",
-      "passes": true,
-      "priority": 2,
-      "tier": 1,
-      "depends_on": [
-        "F001"
-      ],
-      "description": "Immutable Arc<[u8]> original, append-only add buffer, Piece/PieceSource model, materialization, checked u64 addressing with usize::try_from, original<->current OffsetMap. Targeted tests: materialize round-trip, insert/delete/replace piece math."
-    },
-    {
-      "id": "F003",
-      "name": "core: span tree, nodes, fields, offset mapping",
-      "status": "DONE",
-      "passes": true,
-      "priority": 3,
-      "tier": 1,
-      "depends_on": [
-        "F002"
-      ],
-      "description": "StructureTree/Node/Field/FieldValue/NodeFlags with source spans in original coordinates; stable node paths; opaque/unknown/malformed/trailing node kinds preserved verbatim; field<->byte-range cross lookup."
-    },
-    {
-      "id": "F004",
-      "name": "core: validation framework and validity modes",
-      "status": "DONE",
-      "passes": true,
-      "priority": 4,
-      "tier": 1,
-      "depends_on": [
-        "F003"
-      ],
-      "description": "Issue/ValidationReport types; modes Preserve/Structural/Raw/Combined; RecalcPolicy (Recalculate|Preserve|Explicit) per dependent class; declared-vs-actual audits; status always reported, never silent normalization."
-    },
-    {
-      "id": "F005",
-      "name": "core: edit log, transactions, undo/redo",
-      "status": "DONE",
-      "passes": true,
-      "priority": 5,
-      "tier": 1,
-      "depends_on": [
-        "F002"
-      ],
-      "description": "Authoritative ordered MutationOp log with before/after values; cursor-based undo/redo; atomic transaction groups (begin/commit/rollback); restore-original op; piece table derived from log prefix."
-    },
-    {
-      "id": "F006",
-      "name": "core: mutation operation API",
-      "status": "DONE",
-      "passes": true,
-      "priority": 6,
-      "tier": 1,
-      "depends_on": [
-        "F003",
-        "F005"
-      ],
-      "description": "SetField, RawReplace/Insert/Delete, Bits(mask), InsertNode/DeleteNode/DuplicateNode/ReorderNode, Truncate/Extend, Extract/Relocate, Restore; unlimited ops per session; combinations; every op records target span, before/after, order."
-    },
-    {
-      "id": "F007",
-      "name": "core: byte and structure diff engine",
-      "status": "DONE",
-      "passes": true,
-      "priority": 7,
-      "tier": 1,
-      "depends_on": [
-        "F002",
-        "F003"
-      ],
-      "description": "Original-vs-modified byte diff regions (hex context), field-level and structure-level diff (added/removed/changed nodes), used by CLI diff and UI Diff pane."
-    },
-    {
-      "id": "F008",
-      "name": "core: session schema v1, save/load",
-      "status": "DONE",
-      "passes": true,
-      "priority": 8,
-      "tier": 1,
-      "depends_on": [
-        "F006"
-      ],
-      "description": "JSON session with schema_version, app version, adapter id, SHA-256 of original and modified bytes, ordered ops with before/after, seed, validation summary; serde round-trip test."
-    },
-    {
-      "id": "F009",
-      "name": "core: session replay and compare",
-      "status": "DONE",
-      "passes": true,
-      "priority": 9,
-      "tier": 1,
-      "depends_on": [
-        "F008"
-      ],
-      "description": "Deterministic replay with original-hash verification (explicit force+warning otherwise), resulting-hash comparison, session-vs-session op diff; reversing modifications via log."
-    },
-    {
-      "id": "F010",
-      "name": "core: seeded variation generator",
-      "status": "DONE",
-      "passes": true,
-      "priority": 10,
-      "tier": 1,
-      "depends_on": [
-        "F006"
-      ],
-      "description": "rand_chacha ChaCha8 seed_from_u64; strategies: field jitter, enum sweep, structure shuffle/dup/drop, bit flips, payload corruption; each tagged with validity mode; seed recorded in session; reproducible across platforms."
-    },
-    {
-      "id": "F011",
-      "name": "core: FormatAdapter trait, registry, sniffing",
-      "status": "DONE",
-      "passes": true,
-      "priority": 11,
-      "tier": 1,
-      "depends_on": [
-        "F003"
-      ],
-      "description": "Adapter trait (sniff/parse/serialize/apply/preview), total ParseOutcome (tree+issues), ordered sniffer registry with confidence and conflict reporting (multiple interpretations), forced-adapter override, extension never authoritative."
-    },
-    {
-      "id": "F012",
-      "name": "core: resource limits and hostile-input guards",
-      "status": "DONE",
-      "passes": true,
-      "priority": 12,
-      "tier": 1,
-      "depends_on": [
-        "F002"
-      ],
-      "description": "Limits struct (file 1GiB, alloc 256MiB, nodes 1<<20, depth 64, ref-hops 4096, inflate 512MiB), checked-arithmetic helpers, cycle detection, catch_unwind engine boundary as secondary backstop, no panic=abort."
-    },
-    {
-      "id": "F013",
-      "name": "core: preview pipeline contract",
-      "status": "DONE",
-      "passes": true,
-      "priority": 13,
-      "tier": 1,
-      "depends_on": [
-        "F011",
-        "F012"
-      ],
-      "description": "Best-effort PreviewOutcome (RGBA8 or failure+issues), PreviewLimits (side 8192, 16.7M pixels, 64MiB output; clamping allowed only here), decoder dispatch contract, partial-render semantics; documents SIMD/hwaccel oracle notes (category V)."
-    },
-    {
-      "id": "F014",
-      "name": "png: lossless chunk parser + serializer round-trip",
-      "status": "DONE",
-      "passes": true,
-      "priority": 14,
-      "tier": 1,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Signature, chunk length/type/data/CRC spans, ordering, unknown/private chunks verbatim, IEND/trailing data, truncated chunks as malformed nodes; generated-fixture round-trip smoke check."
-    },
-    {
-      "id": "F015",
-      "name": "png: critical chunk field editing + chunk operations",
-      "status": "DONE",
-      "passes": true,
-      "priority": 15,
-      "tier": 1,
-      "depends_on": [
-        "F014"
-      ],
-      "description": "IHDR (width,height,bitdepth,colortype,compression,filter,interlace), PLTE entries/count, tRNS forms, IDAT list, IEND; insert/delete/duplicate/reorder chunks with ordering validation."
-    },
-    {
-      "id": "F016",
-      "name": "png: CRC and length policy engine",
-      "status": "DONE",
-      "passes": true,
-      "priority": 16,
-      "tier": 1,
-      "depends_on": [
-        "F015",
-        "F004"
-      ],
-      "description": "CRC32 recalculate/preserve/explicit per chunk; chunk length recalc on payload edits; ancillary ordering rules as validation issues; controlled-inconsistency mode keeps bad CRC deliberately."
-    },
-    {
-      "id": "F017",
-      "name": "png: ancillary chunk editing",
-      "status": "DONE",
-      "passes": true,
-      "priority": 17,
-      "tier": 1,
-      "depends_on": [
-        "F015"
-      ],
-      "description": "tEXt/zTXt/iTXt, gAMA, cHRM, sRGB, iCCP, sBIT, pHYs, tIME, bKGD, hIST, sPLT, eXIf; PNG3 HDR cICP/mDCV/cLLI; keyword/string rules; discover further registered chunks."
-    },
-    {
-      "id": "F018",
-      "name": "png: IDAT/zlib payload access",
-      "status": "DONE",
-      "passes": true,
-      "priority": 18,
-      "tier": 1,
-      "depends_on": [
-        "F014"
-      ],
-      "description": "IDAT concatenation/splitting, raw payload replace/truncate/extend, zlib CMF/FLG header fields, deflate block inspection (stored/fixed/dynamic), Adler-32 access and policy."
-    },
-    {
-      "id": "F019",
-      "name": "png: tolerant inflate + scanline reconstruction",
-      "status": "DONE",
-      "passes": true,
-      "priority": 19,
-      "tier": 1,
-      "depends_on": [
-        "F018",
-        "F013"
-      ],
-      "description": "Own tolerant inflate wrapper (flate2 rust_backend for valid streams; partial-output handling for malformed), all 5 filter types, Adam7 interlace, 1/2/4/8/16-bit depths, partial renders + issues; png crate as oracle."
-    },
-    {
-      "id": "F020",
-      "name": "png: pixel/palette-index editing + re-encode",
-      "status": "DONE",
-      "passes": true,
-      "priority": 20,
-      "tier": 1,
-      "depends_on": [
-        "F019"
-      ],
-      "description": "Edit decoded samples and palette indexes independently of structure; re-encode IDAT with chosen per-row filters and zlib parameters; explicit lossy/lossless choice; palette entry edits."
-    },
-    {
-      "id": "F021",
-      "name": "png: filter-byte and residual editing",
-      "status": "DONE",
-      "passes": true,
-      "priority": 21,
-      "tier": 1,
-      "depends_on": [
-        "F019"
-      ],
-      "description": "Per-row filter selector editing, raw filtered-residual byte access/editing without full decode, reconstruction parameter visibility (category L)."
-    },
-    {
-      "id": "F022",
-      "name": "png: APNG animation structures",
-      "status": "DONE",
-      "passes": true,
-      "priority": 22,
-      "tier": 1,
-      "depends_on": [
-        "F015"
-      ],
-      "description": "acTL (num_frames, num_plays), fcTL (sequence, dims, offsets, delay, dispose/blend), fdAT sequence numbers; frame insert/delete/reorder; default-image vs frame relationships; PNG3 spec."
-    },
-    {
-      "id": "F023",
-      "name": "png: export/reopen + mutation smoke",
-      "status": "DONE",
-      "passes": true,
-      "priority": 23,
-      "tier": 1,
-      "depends_on": [
-        "F016",
-        "F020"
-      ],
-      "description": "Export modified PNG, reopen with own parser and oracle, verify combined structural+metadata+payload+pixel mutation session round-trips; generated fixtures only."
-    },
-    {
-      "id": "F024",
-      "name": "bmp: parser round-trip (all DIB variants)",
-      "status": "DONE",
-      "passes": true,
-      "priority": 24,
-      "tier": 1,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "BITMAPFILEHEADER, CORE/INFO/V2/V3/V4/V5/OS2 DIB headers, bitfields masks, palette, pixel-array offset, gaps/trailing verbatim; fixture round-trip."
-    },
-    {
-      "id": "F025",
-      "name": "bmp: field editing + dependent recalc",
-      "status": "DONE",
-      "passes": true,
-      "priority": 25,
-      "tier": 1,
-      "depends_on": [
-        "F024"
-      ],
-      "description": "Dimensions (incl. negative height/top-down), bpp, compression enum, sizeimage, resolution, clrused/clrimportant, masks, V4/V5 color-space/gamma/intent fields; bfSize/bfOffBits/sizeimage recalc policies; palette entry ops."
-    },
-    {
-      "id": "F026",
-      "name": "bmp: pixel array + RLE4/RLE8 editing",
-      "status": "DONE",
-      "passes": true,
-      "priority": 26,
-      "tier": 1,
-      "depends_on": [
-        "F025"
-      ],
-      "description": "Own tolerant decoder (row padding, bottom-up), direct pixel and palette-index edits, RLE4/RLE8 stream decode/edit/re-encode incl. escape codes (EOL/EOF/delta); embedded PNG/JPEG BMP variants preserved opaque."
-    },
-    {
-      "id": "F027",
-      "name": "gif: parser round-trip (87a/89a blocks)",
-      "status": "DONE",
-      "passes": true,
-      "priority": 27,
-      "tier": 1,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Header, LSD, GCT/LCT, image descriptors, GCE/plain-text/comment/application extensions, sub-block chains, trailer, trailing data; unknown extensions verbatim; fixture round-trip."
-    },
-    {
-      "id": "F028",
-      "name": "gif: field, palette, animation editing",
-      "status": "DONE",
-      "passes": true,
-      "priority": 28,
-      "tier": 1,
-      "depends_on": [
-        "F027"
-      ],
-      "description": "LSD fields, descriptor geometry, packed flags, GCE disposal/delay/transparency, NETSCAPE2.0 loop count, per-frame palette ops, block insert/delete/dup/reorder, frame ordering."
-    },
-    {
-      "id": "F029",
-      "name": "gif: LZW stream access + tolerant decoder",
-      "status": "DONE",
-      "passes": true,
-      "priority": 29,
-      "tier": 1,
-      "depends_on": [
-        "F027",
-        "F013"
-      ],
-      "description": "Min code size, variable-width codes, clear/EOI handling, sub-block chain raw access/replace; own tolerant LZW decode (partial output + issues); weezl/gif as oracles; interlace pass order."
-    },
-    {
-      "id": "F030",
-      "name": "gif: pixel-index editing + frame operations",
-      "status": "DONE",
-      "passes": true,
-      "priority": 30,
-      "tier": 1,
-      "depends_on": [
-        "F029",
-        "F028"
-      ],
-      "description": "Edit decoded index pixels, re-encode LZW; add/remove/reorder/duplicate frames with their GCE/palette/stream dependencies kept consistent; frame compositing preview."
-    },
-    {
-      "id": "F031",
-      "name": "jpeg: marker segment parser round-trip",
-      "status": "DONE",
-      "passes": true,
-      "priority": 31,
-      "tier": 1,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "SOI..EOI marker walk, APPn/COM, DQT/DHT/DRI/SOFn/SOS/DNL/DAC/DHP/EXP, entropy-coded spans with FF00 stuffing and RSTn, trailing data, truncated segments as malformed nodes; fixture round-trip."
-    },
-    {
-      "id": "F032",
-      "name": "jpeg: structural field + coding table editing",
-      "status": "DONE",
-      "passes": true,
-      "priority": 32,
-      "tier": 1,
-      "depends_on": [
-        "F031"
-      ],
-      "description": "SOFn precision/dimensions/components/sampling factors, DQT 8/16-bit tables and ids, DHT class/lengths/symbols, DRI, SOS selectors and Ss/Se/Ah/Al, segment insert/delete/dup/reorder, segment length recalc policies."
-    },
-    {
-      "id": "F033",
-      "name": "jpeg: entropy-coded scan data access",
-      "status": "DONE",
-      "passes": true,
-      "priority": 33,
-      "tier": 1,
-      "depends_on": [
-        "F031"
-      ],
-      "description": "Raw scan payload replace/truncate/extend, byte-stuffing-aware inspection, restart marker manipulation, bit-level edits inside entropy data, multi-scan span mapping."
-    },
-    {
-      "id": "F034",
-      "name": "jpeg: metadata segments",
-      "status": "DONE",
-      "passes": true,
-      "priority": 34,
-      "tier": 1,
-      "depends_on": [
-        "F032"
-      ],
-      "description": "APP0 JFIF/JFXX (density, thumbnail raw), APP1 EXIF + extended XMP raw access (structured via F052/F054), APP2 ICC multi-segment reassembly, APP13 Photoshop/IPTC, APP14 Adobe transform, COM text; insert/delete/replace."
-    },
-    {
-      "id": "F035",
-      "name": "jpeg: progressive and multi-scan structures",
-      "status": "DONE",
-      "passes": true,
-      "priority": 35,
-      "tier": 1,
-      "depends_on": [
-        "F032"
-      ],
-      "description": "Progressive scan ordering/spectral selection/successive approximation visibility and editing, hierarchical DHP/EXP, arithmetic-conditioning DAC, lossless SOF3 predictor fields; scan dependency validation."
-    },
-    {
-      "id": "F036",
-      "name": "jpeg: lenient baseline decode",
-      "status": "DONE",
-      "passes": true,
-      "priority": 36,
-      "tier": 1,
-      "depends_on": [
-        "F033",
-        "F013"
-      ],
-      "description": "Own tolerant baseline Huffman decode + dequant + IDCT + upsample + color convert; partial renders on truncated/malformed scans; zune-jpeg oracle comparison on valid fixtures; progressive decode deferred within feature scope notes."
-    },
-    {
-      "id": "F037",
-      "name": "jpeg: DCT coefficient + pixel editing, re-encode",
-      "status": "DONE",
-      "passes": true,
-      "priority": 37,
-      "tier": 1,
-      "depends_on": [
-        "F036"
-      ],
-      "description": "Coefficient-level inspection/editing via own entropy decode; pixel edits through decode->explicit re-encode with controlled quality/tables/sampling; never implicit re-encode of untouched regions."
-    },
-    {
-      "id": "F038",
-      "name": "cli: foundation commands",
-      "status": "DONE",
-      "passes": true,
-      "priority": 38,
-      "tier": 1,
-      "depends_on": [
-        "F011",
-        "F006"
-      ],
-      "description": "clap 4 derive; info/sniff, tree (--json), hex range dump, get field by path, export bytes; --mode/--recalc/--json global flags; never overwrites input without explicit flag."
-    },
-    {
-      "id": "F039",
-      "name": "cli: raw binary commands",
-      "status": "DONE",
-      "passes": true,
-      "priority": 39,
-      "tier": 1,
-      "depends_on": [
-        "F038",
-        "F006",
-        "F007"
-      ],
-      "description": "raw replace/insert/delete/bits/extract/move/truncate/extend with hex or file inputs; diff command (byte + structure); smoke runs on generated fixtures."
-    },
-    {
-      "id": "F040",
-      "name": "cli: structural edit commands",
-      "status": "IN_PROGRESS",
-      "passes": false,
-      "priority": 40,
-      "tier": 1,
-      "depends_on": [
-        "F038",
-        "F015",
-        "F025",
-        "F028",
-        "F032"
-      ],
-      "description": "set field by path per adapter; struct insert/delete/dup/reorder; validity modes and recalc policies wired end-to-end; validation output after each command."
-    },
-    {
-      "id": "F041",
-      "name": "cli: session, variation, preview commands",
-      "status": "TODO",
-      "passes": false,
-      "priority": 41,
-      "tier": 1,
-      "depends_on": [
-        "F039",
-        "F040",
-        "F009",
-        "F010",
-        "F013"
-      ],
-      "description": "session save/replay/compare/export/import; mutate --seed with strategies; validate; preview writes best-effort PNG; end-to-end scripted smoke on generated fixtures."
-    },
-    {
-      "id": "F042",
-      "name": "webp: RIFF container parser round-trip",
-      "status": "TODO",
-      "passes": false,
-      "priority": 42,
-      "tier": 2,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "RIFF header + declared size, WEBP fourcc, VP8/VP8L/VP8X, ANIM/ANMF/ALPH/ICCP/EXIF/XMP chunks, unknown chunks verbatim, pad byte, truncated chunk handling; fixture round-trip."
-    },
-    {
-      "id": "F043",
-      "name": "webp: container field editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 43,
-      "tier": 2,
-      "depends_on": [
-        "F042"
-      ],
-      "description": "VP8X flags/canvas, ANIM bgcolor/loop, ANMF offsets/duration/dispose/blend, chunk insert/delete/dup/reorder, RIFF size + chunk size recalc policies."
-    },
-    {
-      "id": "F044",
-      "name": "webp: VP8L bitstream structural access",
-      "status": "TODO",
-      "passes": false,
-      "priority": 44,
-      "tier": 2,
-      "depends_on": [
-        "F042"
-      ],
-      "description": "Signature, 14-bit dims, alpha_is_used, transform list (predictor/cross-color/subtract-green/color-indexing), Huffman meta-code/prefix-code tables, color cache params, LZ77 stream spans; field edits where structurally safe."
-    },
-    {
-      "id": "F045",
-      "name": "webp: VP8 lossy bitstream access",
-      "status": "TODO",
-      "passes": false,
-      "priority": 45,
-      "tier": 2,
-      "depends_on": [
-        "F042"
-      ],
-      "description": "Frame tag (keyframe/version/show_frame), keyframe header dims/scale, partition sizes, quant/filter/segment fields, bool-coded payload spans opaque; raw payload ops."
-    },
-    {
-      "id": "F046",
-      "name": "webp: lenient decode + pixel editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 46,
-      "tier": 2,
-      "depends_on": [
-        "F044",
-        "F045",
-        "F013"
-      ],
-      "description": "Own tolerant VP8L decoder first (transforms + prefix codes); VP8 lossy via image-webp oracle initially with limitation recorded; alpha combine; pixel edits + explicit re-encode path."
-    },
-    {
-      "id": "F047",
-      "name": "webp: animation + metadata editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 47,
-      "tier": 2,
-      "depends_on": [
-        "F043",
-        "F052"
-      ],
-      "description": "ANMF frame sequence ops with per-frame payloads, EXIF/XMP/ICC chunk editing via shared engines, animation preview compositing."
-    },
-    {
-      "id": "F048",
-      "name": "tiff: IFD parser round-trip (classic + BigTIFF)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 48,
-      "tier": 2,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Endian II/MM, magic 42/43, IFD chains, entry tag/type/count/value-or-offset resolution, inline value fitting, SubIFDs, unknown tags verbatim, out-of-line values, trailing/free space; fixture round-trip both endians."
-    },
-    {
-      "id": "F049",
-      "name": "tiff: tag/IFD editing + offset recalc",
-      "status": "TODO",
-      "passes": false,
-      "priority": 49,
-      "tier": 2,
-      "depends_on": [
-        "F048"
-      ],
-      "description": "Tag insert/delete/dup/reorder, IFD/page ops, type changes, strip/tile offset+bytecount recalc policies, count consistency, reference-chain validation with cycle caps."
-    },
-    {
-      "id": "F050",
-      "name": "tiff: strip/tile payload + compression access",
-      "status": "TODO",
-      "passes": false,
-      "priority": 50,
-      "tier": 2,
-      "depends_on": [
-        "F048"
-      ],
-      "description": "Raw strip/tile replace/truncate/extend; PackBits/LZW/Deflate stream inspection and editing; predictor (horizontal/float) access; JPEG-in-TIFF spans opaque; CCITT spans opaque with notes."
-    },
-    {
-      "id": "F051",
-      "name": "tiff: tolerant decode + pixel editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 51,
-      "tier": 2,
-      "depends_on": [
-        "F050",
-        "F013"
-      ],
-      "description": "Own tolerant paths for uncompressed/PackBits/LZW/Deflate, planar config, palette, bit depths; tiff crate oracle; pixel/sample edits + re-encode; partial renders + issues."
-    },
-    {
-      "id": "F052",
-      "name": "exif: shared metadata engine + thumbnails",
-      "status": "TODO",
-      "passes": false,
-      "priority": 52,
-      "tier": 2,
-      "depends_on": [
-        "F048"
-      ],
-      "description": "EXIF IFD engine reused by JPEG APP1, TIFF, WebP EXIF chunk, PNG eXIf, HEIF Exif item; GPS IFD, MakerNote opaque preservation, orientation/timestamps/camera/lens/software/copyright tags, IFD1 thumbnail extract/replace/edit, entry count/offset/length/type handling."
-    },
-    {
-      "id": "F053",
-      "name": "icc: ICC profile structure editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 53,
-      "tier": 2,
-      "depends_on": [
-        "F006"
-      ],
-      "description": "ICC header fields (size, CMM, version, class, color space, PCS, platform, manufacturer, rendering intent, illuminant, MD5), tag table entries, tag data raw access, v2/v4 differences; shared by PNG iCCP, JPEG APP2, TIFF tag, WebP ICCP, HEIF colr."
-    },
-    {
-      "id": "F054",
-      "name": "xmp/iptc: metadata engines",
-      "status": "TODO",
-      "passes": false,
-      "priority": 54,
-      "tier": 2,
-      "depends_on": [
-        "F006"
-      ],
-      "description": "XMP packet detection/boundaries, RDF/XML text-preserving editing, extended XMP reassembly (JPEG); IPTC-IIM dataset parse/edit (APP13/8BIM, TIFF tag); string encoding/terminator handling."
-    },
-    {
-      "id": "F055",
-      "name": "ico: ICO/CUR parser + entry operations",
-      "status": "TODO",
-      "passes": false,
-      "priority": 55,
-      "tier": 2,
-      "depends_on": [
-        "F011",
-        "F024",
-        "F014"
-      ],
-      "description": "ICONDIR/ICONDIRENTRY, CUR hotspots, embedded BMP (doubled height, XOR+AND) and PNG entries, entry insert/delete/dup/reorder/replace, offset/size recalc policies; fixture round-trip."
-    },
-    {
-      "id": "F056",
-      "name": "ico: entry pixel + AND-mask editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 56,
-      "tier": 2,
-      "depends_on": [
-        "F055",
-        "F026"
-      ],
-      "description": "XOR pixel edits via BMP/PNG engines, AND transparency mask editing, palette edits, mixed-container consistency validation."
-    },
-    {
-      "id": "F057",
-      "name": "ui: eframe app skeleton + engine integration",
-      "status": "TODO",
-      "passes": false,
-      "priority": 57,
-      "tier": 2,
-      "depends_on": [
-        "F006",
-        "F011"
-      ],
-      "description": "eframe 0.38 app, file load (native dialog + bytes), Document integration, pane layout; cargo check -p rasterweave-ui; runtime is user-local (PROBABLE in sandbox)."
-    },
-    {
-      "id": "F058",
-      "name": "ui: structure tree + field inspector/editor",
-      "status": "TODO",
-      "passes": false,
-      "priority": 58,
-      "tier": 2,
-      "depends_on": [
-        "F057",
-        "F003"
-      ],
-      "description": "Hierarchical navigation, search/filter, typed field editors, field<->hex cross-highlight, structure ops (insert/delete/dup/reorder) from tree."
-    },
-    {
-      "id": "F059",
-      "name": "ui: hex view + bit editor",
-      "status": "TODO",
-      "passes": false,
-      "priority": 59,
-      "tier": 2,
-      "depends_on": [
-        "F057",
-        "F006"
-      ],
-      "description": "Offsets/hex/ASCII, range selection, raw ops toolbar, individual bit toggling, original-vs-modified byte coloring."
-    },
-    {
-      "id": "F060",
-      "name": "ui: history, validation, diff panes",
-      "status": "TODO",
-      "passes": false,
-      "priority": 60,
-      "tier": 2,
-      "depends_on": [
-        "F058",
-        "F059",
-        "F007",
-        "F004"
-      ],
-      "description": "Op history with undo/redo, validation issue list with span links, byte+structure diff views, session record indicator."
-    },
-    {
-      "id": "F061",
-      "name": "ui: preview, export, session import/export",
-      "status": "TODO",
-      "passes": false,
-      "priority": 61,
-      "tier": 2,
-      "depends_on": [
-        "F060",
-        "F013",
-        "F009"
-      ],
-      "description": "Best-effort decoded preview with caps, original-vs-modified compare, export modified file, reopen exported file, session save/load/replay/compare, mutation config import/export."
-    },
-    {
-      "id": "F062",
-      "name": "ui: WASM target build",
-      "status": "TODO",
-      "passes": false,
-      "priority": 62,
-      "tier": 2,
-      "depends_on": [
-        "F057"
-      ],
-      "description": "wasm32-unknown-unknown check/build setup (trunk or wasm-bindgen), 32-bit usize guards verified, browser file-load path, no-threads default; serving is user-local."
-    },
-    {
-      "id": "F063",
-      "name": "isobmff: box parser round-trip",
-      "status": "TODO",
-      "passes": false,
-      "priority": 63,
-      "tier": 3,
-      "depends_on": [
-        "F011",
-        "F012"
-      ],
-      "description": "Box size/type, largesize, size-0-to-EOF, uuid, FullBox version/flags, nesting depth caps, mdat opaque spans, unknown boxes verbatim, truncated boxes; fixture round-trip."
-    },
-    {
-      "id": "F064",
-      "name": "heif: HEIF structural editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 64,
-      "tier": 3,
-      "depends_on": [
-        "F063",
-        "F052"
-      ],
-      "description": "ftyp brands, meta/hdlr/pitm/iinf/infe/iloc/idat, iprp/ipco/ipma, iref (thmb/cdsc/auxl), item offset/extent recalc after edits, primary item, thumbnails, Exif/mime items; hvcC payload opaque."
-    },
-    {
-      "id": "F065",
-      "name": "avif: AVIF specifics, grid, gain maps",
-      "status": "TODO",
-      "passes": false,
-      "priority": 65,
-      "tier": 3,
-      "depends_on": [
-        "F064"
-      ],
-      "description": "av1C config fields, colr nclx/prof, pixi, clap/irot/imir, alpha auxl/prem, grid derivation (dimg, rows/cols/output dims), animated avis sequences, ISO 21496-1 gain-map items (investigate + inventory)."
-    },
-    {
-      "id": "F066",
-      "name": "avif/heic: lenient decode strategy",
-      "status": "TODO",
-      "passes": false,
-      "priority": 66,
-      "tier": 3,
-      "depends_on": [
-        "F063",
-        "F013"
-      ],
-      "description": "Evaluate rav1d (S31) build cost/MSRV for AV1 oracle preview; HEVC oracle feasibility; implement best viable preview path or record explicit limitation; structural editing never blocked (D010)."
-    },
-    {
-      "id": "F067",
-      "name": "jxl: container + codestream parser round-trip",
-      "status": "TODO",
-      "passes": false,
-      "priority": 67,
-      "tier": 3,
-      "depends_on": [
-        "F063"
-      ],
-      "description": "Container signature/ftyp/jxlc/jxlp partial streams/jxli/Exif/xml/brob boxes; codestream signature, SizeHeader, ImageMetadata, Preview/Animation headers, TOC, group section spans; entropy payloads opaque; fixture round-trip."
-    },
-    {
-      "id": "F068",
-      "name": "jxl: structural field editing",
-      "status": "TODO",
-      "passes": false,
-      "priority": 68,
-      "tier": 3,
-      "depends_on": [
-        "F067"
-      ],
-      "description": "Dimensions/ratios, bit depth/float/extra channels, orientation, color encoding fields, animation header, TOC size recalc policies, box ops, jbrd reconstruction data preserved."
-    },
-    {
-      "id": "F069",
-      "name": "jxl: decode strategy + preview",
-      "status": "TODO",
-      "passes": false,
-      "priority": 69,
-      "tier": 3,
-      "depends_on": [
-        "F067",
-        "F013"
-      ],
-      "description": "jxl-oxide oracle preview for valid/lenient-tolerable files; mutated-file behavior measured and documented; pixel re-encode path feasibility (no pure-Rust encoder known) recorded as limitation if absent."
-    },
-    {
-      "id": "F070",
-      "name": "jp2: JP2 box + codestream parser round-trip",
-      "status": "TODO",
-      "passes": false,
-      "priority": 70,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "JP2 signature/ftyp/jp2h (ihdr/bpcc/colr/pclr/cmap/cdef/res)/uuid/xml boxes; codestream SOC/SIZ/COD/COC/QCD/QCC/RGN/POC/TLM/PLM/PPM/PPT/CRG/COM/SOT/SOD/EOC; tile-part spans; fixture round-trip."
-    },
-    {
-      "id": "F071",
-      "name": "jp2: structural field editing + payload access",
-      "status": "TODO",
-      "passes": false,
-      "priority": 71,
-      "tier": 3,
-      "depends_on": [
-        "F070"
-      ],
-      "description": "SIZ geometry/tiles/components, COD progression/layers/codeblocks/precincts, QCD quantization, tile-part length recalc policies, packet data raw ops, marker insert/delete/reorder."
-    },
-    {
-      "id": "F072",
-      "name": "jp2: decode strategy",
-      "status": "TODO",
-      "passes": false,
-      "priority": 72,
-      "tier": 3,
-      "depends_on": [
-        "F070",
-        "F013"
-      ],
-      "description": "Survey pure-Rust JPEG 2000 decode options; implement viable preview path or record explicit oracle-less limitation in FORMAT_MATRIX; structural work independent (D010)."
-    },
-    {
-      "id": "F073",
-      "name": "jbig2: segment parser round-trip",
-      "status": "TODO",
-      "passes": false,
-      "priority": 73,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Standalone file header + PDF-embedded extraction, segment headers (number/type/page/length/referred-to), page info, region info, symbol dict, text region, halftone/pattern, generic/refinement regions, custom Huffman tables, extension segments, end-of-stripe/file; MQ-coded spans opaque."
-    },
-    {
-      "id": "F074",
-      "name": "jbig2: field editing + decode strategy",
-      "status": "TODO",
-      "passes": false,
-      "priority": 74,
-      "tier": 3,
-      "depends_on": [
-        "F073"
-      ],
-      "description": "Segment field edits, insert/delete/reorder with referred-to consistency, payload raw ops; MQ arithmetic decoder feasibility assessment; preview path or documented limitation (D010)."
-    },
-    {
-      "id": "F075",
-      "name": "tga: TGA adapter (parse/fields/pixels)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 75,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Header (id len, colormap, image type, origin, dims, bpp, descriptor), id/colormap data, RLE packets, developer/extension areas + footer; own decoder; field + pixel + palette edits; round-trip."
-    },
-    {
-      "id": "F076",
-      "name": "pnm: PNM/PAM adapter (P1-P7)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 76,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Magic/whitespace/comments/dims/maxval headers, PAM tupletype/depth, ASCII and binary samples, text-layout-preserving edits, own decoder, pixel edits, round-trip."
-    },
-    {
-      "id": "F077",
-      "name": "qoi: QOI adapter",
-      "status": "TODO",
-      "passes": false,
-      "priority": 77,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Header (magic/dims/channels/colorspace), op stream (INDEX/DIFF/LUMA/RUN/RGB/RGBA) inspection/editing, end marker, own decoder (crate stale per S04), pixel edits + re-encode, round-trip."
-    },
-    {
-      "id": "F078",
-      "name": "hdr: Radiance RGBE adapter (float samples)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 78,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Signature/format line, header variables (EXPOSURE/GAMMA/PRIMARIES), resolution string, old/new RLE scanlines, RGBE<->float conversion incl. special values; float sample editing (category J HDR), round-trip."
-    },
-    {
-      "id": "F079",
-      "name": "psd: PSD/PSB structural adapter",
-      "status": "TODO",
-      "passes": false,
-      "priority": 79,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Header, color mode data, image resources, layer records (count, rects, channel info, masks, names), channel RLE payload access, layer ops; composite decode best-effort (D013); round-trip."
-    },
-    {
-      "id": "F080",
-      "name": "exr: OpenEXR adapter (optional)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 80,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "optional": true,
-      "description": "Optional: exr crate oracle + structural header/channel access; float/HDR coverage already required via F078 (D013)."
-    },
-    {
-      "id": "F081",
-      "name": "dds: DDS structural adapter (mipmaps)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 81,
-      "tier": 3,
-      "depends_on": [
-        "F011"
-      ],
-      "description": "Magic, DDS_HEADER (dims, mip count, pitch, pixelformat/FourCC/DXGI), DX10 extension, mipmap chain structure editing, uncompressed surface pixel edits; BCn payload raw access with decode limitation documented (D013); round-trip."
-    },
-    {
-      "id": "F082",
-      "name": "cross: search/filter engine",
-      "status": "TODO",
-      "passes": false,
-      "priority": 82,
-      "tier": 3,
-      "depends_on": [
-        "F038",
-        "F058"
-      ],
-      "description": "Byte pattern/hex-string search, field predicate filters, structure-kind filters across tree and hex; CLI + UI integration."
-    },
-    {
-      "id": "F083",
-      "name": "cross: mutation config portability",
-      "status": "TODO",
-      "passes": false,
-      "priority": 83,
-      "tier": 3,
-      "depends_on": [
-        "F009"
-      ],
-      "description": "Parameterized op templates export/import (JSON), replay across different files with hash checks + explicit warnings, config versioning."
-    },
-    {
-      "id": "F084",
-      "name": "cross: conversion/re-encode boundaries",
-      "status": "TODO",
-      "passes": false,
-      "priority": 84,
-      "tier": 3,
-      "depends_on": [
-        "F013",
-        "F023"
-      ],
-      "description": "Explicit format conversion command/flow (never implicit), lossy-conversion warnings, preservation guarantees documented per path (category V re-encoding)."
-    },
-    {
-      "id": "F085",
-      "name": "cross: streaming/large-file strategy",
-      "status": "TODO",
-      "passes": false,
-      "priority": 85,
-      "tier": 3,
-      "depends_on": [
-        "F012"
-      ],
-      "description": "Chunked reading, lazy payload spans, allocation caps under real large files, incremental parse behavior documented (category V streaming)."
-    },
-    {
-      "id": "F086",
-      "name": "docs: final inventory + coverage reconciliation",
-      "status": "TODO",
-      "passes": false,
-      "priority": 86,
-      "tier": 3,
-      "depends_on": [
-        "F065",
-        "F069",
-        "F072",
-        "F074",
-        "F078",
-        "F079",
-        "F081",
-        "F082",
-        "F083",
-        "F084",
-        "F085"
-      ],
-      "description": "Sweep all categories A-V and every shard; reconcile FORMAT_MATRIX with actual verified behavior; document all unsupported capabilities and limitations; no silent scope drops."
-    },
-    {
-      "id": "F087",
-      "name": "release: full verification + FINAL.md + deliverable",
-      "status": "TODO",
-      "passes": false,
-      "priority": 87,
-      "tier": 3,
-      "depends_on": [
-        "F086"
-      ],
-      "description": "Full test suite run, release build, HANDOFF/FINAL.md per PROTOCOL Part 8, deliverable presentation; only after every non-optional feature DONE."
-    },
-    {
-      "id": "F088",
-      "name": "verify: proptest parse-never-panics (optional)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 88,
-      "tier": 3,
-      "depends_on": [
-        "F010",
-        "F014"
-      ],
-      "optional": true,
-      "description": "Optional property test: seeded mutations of generated fixtures never panic any adapter parse/preview path."
-    },
-    {
-      "id": "F089",
-      "name": "verify: differential oracle harness (optional)",
-      "status": "TODO",
-      "passes": false,
-      "priority": 89,
-      "tier": 3,
-      "depends_on": [
-        "F013"
-      ],
-      "optional": true,
-      "description": "Optional differential comparison of tolerant decoders vs png/zune-jpeg/gif/tiff/image-webp/jxl-oxide on valid generated fixtures."
-    }
-  ]
+ "run": 20,
+ "phase": "IMPLEMENTATION",
+ "current_feature": "F042",
+ "next_action": "F042 IN_PROGRESS (run 20): webp RIFF container parser. Next: read adapter trait/registry/TreeBuilder patterns + TASK.md WebP requirements + RIFF container spec; create formats/src/webp/{mod.rs,parse.rs} (sniff, total parse: RIFF size/WEBP fourcc/chunk walk with pad+trailing+truncated verbatim, chunk header fields; serialize = materialize, policies land F043; preview = named unsupported until F046); register; fixture round-trip tests; ONE gate; records D043 + TEST_PLAN + FORMAT_MATRIX + INVENTORY/webp.md + STATE; commit.",
+ "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
+ "features": [
+  {
+   "id": "F001",
+   "name": "Repository assessment, current-practice research, architecture, and implementation roadmap",
+   "status": "DONE",
+   "passes": true,
+   "priority": 1,
+   "tier": 0,
+   "depends_on": [],
+   "description": "Run 1 only: inspect the existing repository; research current Rust, Cargo, parser, binary-editing, image-format, CLI, and GUI practices; make and document architecture and dependency decisions; create the Cargo workspace and crate skeletons; populate the complete implementation feature list. Do not implement product functionality."
+  },
+  {
+   "id": "F002",
+   "name": "core: original buffer + piece-table document model",
+   "status": "DONE",
+   "passes": true,
+   "priority": 2,
+   "tier": 1,
+   "depends_on": [
+    "F001"
+   ],
+   "description": "Immutable Arc<[u8]> original, append-only add buffer, Piece/PieceSource model, materialization, checked u64 addressing with usize::try_from, original<->current OffsetMap. Targeted tests: materialize round-trip, insert/delete/replace piece math."
+  },
+  {
+   "id": "F003",
+   "name": "core: span tree, nodes, fields, offset mapping",
+   "status": "DONE",
+   "passes": true,
+   "priority": 3,
+   "tier": 1,
+   "depends_on": [
+    "F002"
+   ],
+   "description": "StructureTree/Node/Field/FieldValue/NodeFlags with source spans in original coordinates; stable node paths; opaque/unknown/malformed/trailing node kinds preserved verbatim; field<->byte-range cross lookup."
+  },
+  {
+   "id": "F004",
+   "name": "core: validation framework and validity modes",
+   "status": "DONE",
+   "passes": true,
+   "priority": 4,
+   "tier": 1,
+   "depends_on": [
+    "F003"
+   ],
+   "description": "Issue/ValidationReport types; modes Preserve/Structural/Raw/Combined; RecalcPolicy (Recalculate|Preserve|Explicit) per dependent class; declared-vs-actual audits; status always reported, never silent normalization."
+  },
+  {
+   "id": "F005",
+   "name": "core: edit log, transactions, undo/redo",
+   "status": "DONE",
+   "passes": true,
+   "priority": 5,
+   "tier": 1,
+   "depends_on": [
+    "F002"
+   ],
+   "description": "Authoritative ordered MutationOp log with before/after values; cursor-based undo/redo; atomic transaction groups (begin/commit/rollback); restore-original op; piece table derived from log prefix."
+  },
+  {
+   "id": "F006",
+   "name": "core: mutation operation API",
+   "status": "DONE",
+   "passes": true,
+   "priority": 6,
+   "tier": 1,
+   "depends_on": [
+    "F003",
+    "F005"
+   ],
+   "description": "SetField, RawReplace/Insert/Delete, Bits(mask), InsertNode/DeleteNode/DuplicateNode/ReorderNode, Truncate/Extend, Extract/Relocate, Restore; unlimited ops per session; combinations; every op records target span, before/after, order."
+  },
+  {
+   "id": "F007",
+   "name": "core: byte and structure diff engine",
+   "status": "DONE",
+   "passes": true,
+   "priority": 7,
+   "tier": 1,
+   "depends_on": [
+    "F002",
+    "F003"
+   ],
+   "description": "Original-vs-modified byte diff regions (hex context), field-level and structure-level diff (added/removed/changed nodes), used by CLI diff and UI Diff pane."
+  },
+  {
+   "id": "F008",
+   "name": "core: session schema v1, save/load",
+   "status": "DONE",
+   "passes": true,
+   "priority": 8,
+   "tier": 1,
+   "depends_on": [
+    "F006"
+   ],
+   "description": "JSON session with schema_version, app version, adapter id, SHA-256 of original and modified bytes, ordered ops with before/after, seed, validation summary; serde round-trip test."
+  },
+  {
+   "id": "F009",
+   "name": "core: session replay and compare",
+   "status": "DONE",
+   "passes": true,
+   "priority": 9,
+   "tier": 1,
+   "depends_on": [
+    "F008"
+   ],
+   "description": "Deterministic replay with original-hash verification (explicit force+warning otherwise), resulting-hash comparison, session-vs-session op diff; reversing modifications via log."
+  },
+  {
+   "id": "F010",
+   "name": "core: seeded variation generator",
+   "status": "DONE",
+   "passes": true,
+   "priority": 10,
+   "tier": 1,
+   "depends_on": [
+    "F006"
+   ],
+   "description": "rand_chacha ChaCha8 seed_from_u64; strategies: field jitter, enum sweep, structure shuffle/dup/drop, bit flips, payload corruption; each tagged with validity mode; seed recorded in session; reproducible across platforms."
+  },
+  {
+   "id": "F011",
+   "name": "core: FormatAdapter trait, registry, sniffing",
+   "status": "DONE",
+   "passes": true,
+   "priority": 11,
+   "tier": 1,
+   "depends_on": [
+    "F003"
+   ],
+   "description": "Adapter trait (sniff/parse/serialize/apply/preview), total ParseOutcome (tree+issues), ordered sniffer registry with confidence and conflict reporting (multiple interpretations), forced-adapter override, extension never authoritative."
+  },
+  {
+   "id": "F012",
+   "name": "core: resource limits and hostile-input guards",
+   "status": "DONE",
+   "passes": true,
+   "priority": 12,
+   "tier": 1,
+   "depends_on": [
+    "F002"
+   ],
+   "description": "Limits struct (file 1GiB, alloc 256MiB, nodes 1<<20, depth 64, ref-hops 4096, inflate 512MiB), checked-arithmetic helpers, cycle detection, catch_unwind engine boundary as secondary backstop, no panic=abort."
+  },
+  {
+   "id": "F013",
+   "name": "core: preview pipeline contract",
+   "status": "DONE",
+   "passes": true,
+   "priority": 13,
+   "tier": 1,
+   "depends_on": [
+    "F011",
+    "F012"
+   ],
+   "description": "Best-effort PreviewOutcome (RGBA8 or failure+issues), PreviewLimits (side 8192, 16.7M pixels, 64MiB output; clamping allowed only here), decoder dispatch contract, partial-render semantics; documents SIMD/hwaccel oracle notes (category V)."
+  },
+  {
+   "id": "F014",
+   "name": "png: lossless chunk parser + serializer round-trip",
+   "status": "DONE",
+   "passes": true,
+   "priority": 14,
+   "tier": 1,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Signature, chunk length/type/data/CRC spans, ordering, unknown/private chunks verbatim, IEND/trailing data, truncated chunks as malformed nodes; generated-fixture round-trip smoke check."
+  },
+  {
+   "id": "F015",
+   "name": "png: critical chunk field editing + chunk operations",
+   "status": "DONE",
+   "passes": true,
+   "priority": 15,
+   "tier": 1,
+   "depends_on": [
+    "F014"
+   ],
+   "description": "IHDR (width,height,bitdepth,colortype,compression,filter,interlace), PLTE entries/count, tRNS forms, IDAT list, IEND; insert/delete/duplicate/reorder chunks with ordering validation."
+  },
+  {
+   "id": "F016",
+   "name": "png: CRC and length policy engine",
+   "status": "DONE",
+   "passes": true,
+   "priority": 16,
+   "tier": 1,
+   "depends_on": [
+    "F015",
+    "F004"
+   ],
+   "description": "CRC32 recalculate/preserve/explicit per chunk; chunk length recalc on payload edits; ancillary ordering rules as validation issues; controlled-inconsistency mode keeps bad CRC deliberately."
+  },
+  {
+   "id": "F017",
+   "name": "png: ancillary chunk editing",
+   "status": "DONE",
+   "passes": true,
+   "priority": 17,
+   "tier": 1,
+   "depends_on": [
+    "F015"
+   ],
+   "description": "tEXt/zTXt/iTXt, gAMA, cHRM, sRGB, iCCP, sBIT, pHYs, tIME, bKGD, hIST, sPLT, eXIf; PNG3 HDR cICP/mDCV/cLLI; keyword/string rules; discover further registered chunks."
+  },
+  {
+   "id": "F018",
+   "name": "png: IDAT/zlib payload access",
+   "status": "DONE",
+   "passes": true,
+   "priority": 18,
+   "tier": 1,
+   "depends_on": [
+    "F014"
+   ],
+   "description": "IDAT concatenation/splitting, raw payload replace/truncate/extend, zlib CMF/FLG header fields, deflate block inspection (stored/fixed/dynamic), Adler-32 access and policy."
+  },
+  {
+   "id": "F019",
+   "name": "png: tolerant inflate + scanline reconstruction",
+   "status": "DONE",
+   "passes": true,
+   "priority": 19,
+   "tier": 1,
+   "depends_on": [
+    "F018",
+    "F013"
+   ],
+   "description": "Own tolerant inflate wrapper (flate2 rust_backend for valid streams; partial-output handling for malformed), all 5 filter types, Adam7 interlace, 1/2/4/8/16-bit depths, partial renders + issues; png crate as oracle."
+  },
+  {
+   "id": "F020",
+   "name": "png: pixel/palette-index editing + re-encode",
+   "status": "DONE",
+   "passes": true,
+   "priority": 20,
+   "tier": 1,
+   "depends_on": [
+    "F019"
+   ],
+   "description": "Edit decoded samples and palette indexes independently of structure; re-encode IDAT with chosen per-row filters and zlib parameters; explicit lossy/lossless choice; palette entry edits."
+  },
+  {
+   "id": "F021",
+   "name": "png: filter-byte and residual editing",
+   "status": "DONE",
+   "passes": true,
+   "priority": 21,
+   "tier": 1,
+   "depends_on": [
+    "F019"
+   ],
+   "description": "Per-row filter selector editing, raw filtered-residual byte access/editing without full decode, reconstruction parameter visibility (category L)."
+  },
+  {
+   "id": "F022",
+   "name": "png: APNG animation structures",
+   "status": "DONE",
+   "passes": true,
+   "priority": 22,
+   "tier": 1,
+   "depends_on": [
+    "F015"
+   ],
+   "description": "acTL (num_frames, num_plays), fcTL (sequence, dims, offsets, delay, dispose/blend), fdAT sequence numbers; frame insert/delete/reorder; default-image vs frame relationships; PNG3 spec."
+  },
+  {
+   "id": "F023",
+   "name": "png: export/reopen + mutation smoke",
+   "status": "DONE",
+   "passes": true,
+   "priority": 23,
+   "tier": 1,
+   "depends_on": [
+    "F016",
+    "F020"
+   ],
+   "description": "Export modified PNG, reopen with own parser and oracle, verify combined structural+metadata+payload+pixel mutation session round-trips; generated fixtures only."
+  },
+  {
+   "id": "F024",
+   "name": "bmp: parser round-trip (all DIB variants)",
+   "status": "DONE",
+   "passes": true,
+   "priority": 24,
+   "tier": 1,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "BITMAPFILEHEADER, CORE/INFO/V2/V3/V4/V5/OS2 DIB headers, bitfields masks, palette, pixel-array offset, gaps/trailing verbatim; fixture round-trip."
+  },
+  {
+   "id": "F025",
+   "name": "bmp: field editing + dependent recalc",
+   "status": "DONE",
+   "passes": true,
+   "priority": 25,
+   "tier": 1,
+   "depends_on": [
+    "F024"
+   ],
+   "description": "Dimensions (incl. negative height/top-down), bpp, compression enum, sizeimage, resolution, clrused/clrimportant, masks, V4/V5 color-space/gamma/intent fields; bfSize/bfOffBits/sizeimage recalc policies; palette entry ops."
+  },
+  {
+   "id": "F026",
+   "name": "bmp: pixel array + RLE4/RLE8 editing",
+   "status": "DONE",
+   "passes": true,
+   "priority": 26,
+   "tier": 1,
+   "depends_on": [
+    "F025"
+   ],
+   "description": "Own tolerant decoder (row padding, bottom-up), direct pixel and palette-index edits, RLE4/RLE8 stream decode/edit/re-encode incl. escape codes (EOL/EOF/delta); embedded PNG/JPEG BMP variants preserved opaque."
+  },
+  {
+   "id": "F027",
+   "name": "gif: parser round-trip (87a/89a blocks)",
+   "status": "DONE",
+   "passes": true,
+   "priority": 27,
+   "tier": 1,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Header, LSD, GCT/LCT, image descriptors, GCE/plain-text/comment/application extensions, sub-block chains, trailer, trailing data; unknown extensions verbatim; fixture round-trip."
+  },
+  {
+   "id": "F028",
+   "name": "gif: field, palette, animation editing",
+   "status": "DONE",
+   "passes": true,
+   "priority": 28,
+   "tier": 1,
+   "depends_on": [
+    "F027"
+   ],
+   "description": "LSD fields, descriptor geometry, packed flags, GCE disposal/delay/transparency, NETSCAPE2.0 loop count, per-frame palette ops, block insert/delete/dup/reorder, frame ordering."
+  },
+  {
+   "id": "F029",
+   "name": "gif: LZW stream access + tolerant decoder",
+   "status": "DONE",
+   "passes": true,
+   "priority": 29,
+   "tier": 1,
+   "depends_on": [
+    "F027",
+    "F013"
+   ],
+   "description": "Min code size, variable-width codes, clear/EOI handling, sub-block chain raw access/replace; own tolerant LZW decode (partial output + issues); weezl/gif as oracles; interlace pass order."
+  },
+  {
+   "id": "F030",
+   "name": "gif: pixel-index editing + frame operations",
+   "status": "DONE",
+   "passes": true,
+   "priority": 30,
+   "tier": 1,
+   "depends_on": [
+    "F029",
+    "F028"
+   ],
+   "description": "Edit decoded index pixels, re-encode LZW; add/remove/reorder/duplicate frames with their GCE/palette/stream dependencies kept consistent; frame compositing preview."
+  },
+  {
+   "id": "F031",
+   "name": "jpeg: marker segment parser round-trip",
+   "status": "DONE",
+   "passes": true,
+   "priority": 31,
+   "tier": 1,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "SOI..EOI marker walk, APPn/COM, DQT/DHT/DRI/SOFn/SOS/DNL/DAC/DHP/EXP, entropy-coded spans with FF00 stuffing and RSTn, trailing data, truncated segments as malformed nodes; fixture round-trip."
+  },
+  {
+   "id": "F032",
+   "name": "jpeg: structural field + coding table editing",
+   "status": "DONE",
+   "passes": true,
+   "priority": 32,
+   "tier": 1,
+   "depends_on": [
+    "F031"
+   ],
+   "description": "SOFn precision/dimensions/components/sampling factors, DQT 8/16-bit tables and ids, DHT class/lengths/symbols, DRI, SOS selectors and Ss/Se/Ah/Al, segment insert/delete/dup/reorder, segment length recalc policies."
+  },
+  {
+   "id": "F033",
+   "name": "jpeg: entropy-coded scan data access",
+   "status": "DONE",
+   "passes": true,
+   "priority": 33,
+   "tier": 1,
+   "depends_on": [
+    "F031"
+   ],
+   "description": "Raw scan payload replace/truncate/extend, byte-stuffing-aware inspection, restart marker manipulation, bit-level edits inside entropy data, multi-scan span mapping."
+  },
+  {
+   "id": "F034",
+   "name": "jpeg: metadata segments",
+   "status": "DONE",
+   "passes": true,
+   "priority": 34,
+   "tier": 1,
+   "depends_on": [
+    "F032"
+   ],
+   "description": "APP0 JFIF/JFXX (density, thumbnail raw), APP1 EXIF + extended XMP raw access (structured via F052/F054), APP2 ICC multi-segment reassembly, APP13 Photoshop/IPTC, APP14 Adobe transform, COM text; insert/delete/replace."
+  },
+  {
+   "id": "F035",
+   "name": "jpeg: progressive and multi-scan structures",
+   "status": "DONE",
+   "passes": true,
+   "priority": 35,
+   "tier": 1,
+   "depends_on": [
+    "F032"
+   ],
+   "description": "Progressive scan ordering/spectral selection/successive approximation visibility and editing, hierarchical DHP/EXP, arithmetic-conditioning DAC, lossless SOF3 predictor fields; scan dependency validation."
+  },
+  {
+   "id": "F036",
+   "name": "jpeg: lenient baseline decode",
+   "status": "DONE",
+   "passes": true,
+   "priority": 36,
+   "tier": 1,
+   "depends_on": [
+    "F033",
+    "F013"
+   ],
+   "description": "Own tolerant baseline Huffman decode + dequant + IDCT + upsample + color convert; partial renders on truncated/malformed scans; zune-jpeg oracle comparison on valid fixtures; progressive decode deferred within feature scope notes."
+  },
+  {
+   "id": "F037",
+   "name": "jpeg: DCT coefficient + pixel editing, re-encode",
+   "status": "DONE",
+   "passes": true,
+   "priority": 37,
+   "tier": 1,
+   "depends_on": [
+    "F036"
+   ],
+   "description": "Coefficient-level inspection/editing via own entropy decode; pixel edits through decode->explicit re-encode with controlled quality/tables/sampling; never implicit re-encode of untouched regions."
+  },
+  {
+   "id": "F038",
+   "name": "cli: foundation commands",
+   "status": "DONE",
+   "passes": true,
+   "priority": 38,
+   "tier": 1,
+   "depends_on": [
+    "F011",
+    "F006"
+   ],
+   "description": "clap 4 derive; info/sniff, tree (--json), hex range dump, get field by path, export bytes; --mode/--recalc/--json global flags; never overwrites input without explicit flag."
+  },
+  {
+   "id": "F039",
+   "name": "cli: raw binary commands",
+   "status": "DONE",
+   "passes": true,
+   "priority": 39,
+   "tier": 1,
+   "depends_on": [
+    "F038",
+    "F006",
+    "F007"
+   ],
+   "description": "raw replace/insert/delete/bits/extract/move/truncate/extend with hex or file inputs; diff command (byte + structure); smoke runs on generated fixtures."
+  },
+  {
+   "id": "F040",
+   "name": "cli: structural edit commands",
+   "status": "DONE",
+   "passes": true,
+   "priority": 40,
+   "tier": 1,
+   "depends_on": [
+    "F038",
+    "F015",
+    "F025",
+    "F028",
+    "F032"
+   ],
+   "description": "set field by path per adapter; struct insert/delete/dup/reorder; validity modes and recalc policies wired end-to-end; validation output after each command."
+  },
+  {
+   "id": "F041",
+   "name": "cli: session, variation, preview commands",
+   "status": "DONE",
+   "passes": true,
+   "priority": 41,
+   "tier": 1,
+   "depends_on": [
+    "F039",
+    "F040",
+    "F009",
+    "F010",
+    "F013"
+   ],
+   "description": "session save/replay/compare/export/import; mutate --seed with strategies; validate; preview writes best-effort PNG; end-to-end scripted smoke on generated fixtures."
+  },
+  {
+   "id": "F042",
+   "name": "webp: RIFF container parser round-trip",
+   "status": "IN_PROGRESS",
+   "passes": false,
+   "priority": 42,
+   "tier": 2,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "RIFF header + declared size, WEBP fourcc, VP8/VP8L/VP8X, ANIM/ANMF/ALPH/ICCP/EXIF/XMP chunks, unknown chunks verbatim, pad byte, truncated chunk handling; fixture round-trip."
+  },
+  {
+   "id": "F043",
+   "name": "webp: container field editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 43,
+   "tier": 2,
+   "depends_on": [
+    "F042"
+   ],
+   "description": "VP8X flags/canvas, ANIM bgcolor/loop, ANMF offsets/duration/dispose/blend, chunk insert/delete/dup/reorder, RIFF size + chunk size recalc policies."
+  },
+  {
+   "id": "F044",
+   "name": "webp: VP8L bitstream structural access",
+   "status": "TODO",
+   "passes": false,
+   "priority": 44,
+   "tier": 2,
+   "depends_on": [
+    "F042"
+   ],
+   "description": "Signature, 14-bit dims, alpha_is_used, transform list (predictor/cross-color/subtract-green/color-indexing), Huffman meta-code/prefix-code tables, color cache params, LZ77 stream spans; field edits where structurally safe."
+  },
+  {
+   "id": "F045",
+   "name": "webp: VP8 lossy bitstream access",
+   "status": "TODO",
+   "passes": false,
+   "priority": 45,
+   "tier": 2,
+   "depends_on": [
+    "F042"
+   ],
+   "description": "Frame tag (keyframe/version/show_frame), keyframe header dims/scale, partition sizes, quant/filter/segment fields, bool-coded payload spans opaque; raw payload ops."
+  },
+  {
+   "id": "F046",
+   "name": "webp: lenient decode + pixel editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 46,
+   "tier": 2,
+   "depends_on": [
+    "F044",
+    "F045",
+    "F013"
+   ],
+   "description": "Own tolerant VP8L decoder first (transforms + prefix codes); VP8 lossy via image-webp oracle initially with limitation recorded; alpha combine; pixel edits + explicit re-encode path."
+  },
+  {
+   "id": "F047",
+   "name": "webp: animation + metadata editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 47,
+   "tier": 2,
+   "depends_on": [
+    "F043",
+    "F052"
+   ],
+   "description": "ANMF frame sequence ops with per-frame payloads, EXIF/XMP/ICC chunk editing via shared engines, animation preview compositing."
+  },
+  {
+   "id": "F048",
+   "name": "tiff: IFD parser round-trip (classic + BigTIFF)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 48,
+   "tier": 2,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Endian II/MM, magic 42/43, IFD chains, entry tag/type/count/value-or-offset resolution, inline value fitting, SubIFDs, unknown tags verbatim, out-of-line values, trailing/free space; fixture round-trip both endians."
+  },
+  {
+   "id": "F049",
+   "name": "tiff: tag/IFD editing + offset recalc",
+   "status": "TODO",
+   "passes": false,
+   "priority": 49,
+   "tier": 2,
+   "depends_on": [
+    "F048"
+   ],
+   "description": "Tag insert/delete/dup/reorder, IFD/page ops, type changes, strip/tile offset+bytecount recalc policies, count consistency, reference-chain validation with cycle caps."
+  },
+  {
+   "id": "F050",
+   "name": "tiff: strip/tile payload + compression access",
+   "status": "TODO",
+   "passes": false,
+   "priority": 50,
+   "tier": 2,
+   "depends_on": [
+    "F048"
+   ],
+   "description": "Raw strip/tile replace/truncate/extend; PackBits/LZW/Deflate stream inspection and editing; predictor (horizontal/float) access; JPEG-in-TIFF spans opaque; CCITT spans opaque with notes."
+  },
+  {
+   "id": "F051",
+   "name": "tiff: tolerant decode + pixel editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 51,
+   "tier": 2,
+   "depends_on": [
+    "F050",
+    "F013"
+   ],
+   "description": "Own tolerant paths for uncompressed/PackBits/LZW/Deflate, planar config, palette, bit depths; tiff crate oracle; pixel/sample edits + re-encode; partial renders + issues."
+  },
+  {
+   "id": "F052",
+   "name": "exif: shared metadata engine + thumbnails",
+   "status": "TODO",
+   "passes": false,
+   "priority": 52,
+   "tier": 2,
+   "depends_on": [
+    "F048"
+   ],
+   "description": "EXIF IFD engine reused by JPEG APP1, TIFF, WebP EXIF chunk, PNG eXIf, HEIF Exif item; GPS IFD, MakerNote opaque preservation, orientation/timestamps/camera/lens/software/copyright tags, IFD1 thumbnail extract/replace/edit, entry count/offset/length/type handling."
+  },
+  {
+   "id": "F053",
+   "name": "icc: ICC profile structure editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 53,
+   "tier": 2,
+   "depends_on": [
+    "F006"
+   ],
+   "description": "ICC header fields (size, CMM, version, class, color space, PCS, platform, manufacturer, rendering intent, illuminant, MD5), tag table entries, tag data raw access, v2/v4 differences; shared by PNG iCCP, JPEG APP2, TIFF tag, WebP ICCP, HEIF colr."
+  },
+  {
+   "id": "F054",
+   "name": "xmp/iptc: metadata engines",
+   "status": "TODO",
+   "passes": false,
+   "priority": 54,
+   "tier": 2,
+   "depends_on": [
+    "F006"
+   ],
+   "description": "XMP packet detection/boundaries, RDF/XML text-preserving editing, extended XMP reassembly (JPEG); IPTC-IIM dataset parse/edit (APP13/8BIM, TIFF tag); string encoding/terminator handling."
+  },
+  {
+   "id": "F055",
+   "name": "ico: ICO/CUR parser + entry operations",
+   "status": "TODO",
+   "passes": false,
+   "priority": 55,
+   "tier": 2,
+   "depends_on": [
+    "F011",
+    "F024",
+    "F014"
+   ],
+   "description": "ICONDIR/ICONDIRENTRY, CUR hotspots, embedded BMP (doubled height, XOR+AND) and PNG entries, entry insert/delete/dup/reorder/replace, offset/size recalc policies; fixture round-trip."
+  },
+  {
+   "id": "F056",
+   "name": "ico: entry pixel + AND-mask editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 56,
+   "tier": 2,
+   "depends_on": [
+    "F055",
+    "F026"
+   ],
+   "description": "XOR pixel edits via BMP/PNG engines, AND transparency mask editing, palette edits, mixed-container consistency validation."
+  },
+  {
+   "id": "F057",
+   "name": "ui: eframe app skeleton + engine integration",
+   "status": "TODO",
+   "passes": false,
+   "priority": 57,
+   "tier": 2,
+   "depends_on": [
+    "F006",
+    "F011"
+   ],
+   "description": "eframe 0.38 app, file load (native dialog + bytes), Document integration, pane layout; cargo check -p rasterweave-ui; runtime is user-local (PROBABLE in sandbox)."
+  },
+  {
+   "id": "F058",
+   "name": "ui: structure tree + field inspector/editor",
+   "status": "TODO",
+   "passes": false,
+   "priority": 58,
+   "tier": 2,
+   "depends_on": [
+    "F057",
+    "F003"
+   ],
+   "description": "Hierarchical navigation, search/filter, typed field editors, field<->hex cross-highlight, structure ops (insert/delete/dup/reorder) from tree."
+  },
+  {
+   "id": "F059",
+   "name": "ui: hex view + bit editor",
+   "status": "TODO",
+   "passes": false,
+   "priority": 59,
+   "tier": 2,
+   "depends_on": [
+    "F057",
+    "F006"
+   ],
+   "description": "Offsets/hex/ASCII, range selection, raw ops toolbar, individual bit toggling, original-vs-modified byte coloring."
+  },
+  {
+   "id": "F060",
+   "name": "ui: history, validation, diff panes",
+   "status": "TODO",
+   "passes": false,
+   "priority": 60,
+   "tier": 2,
+   "depends_on": [
+    "F058",
+    "F059",
+    "F007",
+    "F004"
+   ],
+   "description": "Op history with undo/redo, validation issue list with span links, byte+structure diff views, session record indicator."
+  },
+  {
+   "id": "F061",
+   "name": "ui: preview, export, session import/export",
+   "status": "TODO",
+   "passes": false,
+   "priority": 61,
+   "tier": 2,
+   "depends_on": [
+    "F060",
+    "F013",
+    "F009"
+   ],
+   "description": "Best-effort decoded preview with caps, original-vs-modified compare, export modified file, reopen exported file, session save/load/replay/compare, mutation config import/export."
+  },
+  {
+   "id": "F062",
+   "name": "ui: WASM target build",
+   "status": "TODO",
+   "passes": false,
+   "priority": 62,
+   "tier": 2,
+   "depends_on": [
+    "F057"
+   ],
+   "description": "wasm32-unknown-unknown check/build setup (trunk or wasm-bindgen), 32-bit usize guards verified, browser file-load path, no-threads default; serving is user-local."
+  },
+  {
+   "id": "F063",
+   "name": "isobmff: box parser round-trip",
+   "status": "TODO",
+   "passes": false,
+   "priority": 63,
+   "tier": 3,
+   "depends_on": [
+    "F011",
+    "F012"
+   ],
+   "description": "Box size/type, largesize, size-0-to-EOF, uuid, FullBox version/flags, nesting depth caps, mdat opaque spans, unknown boxes verbatim, truncated boxes; fixture round-trip."
+  },
+  {
+   "id": "F064",
+   "name": "heif: HEIF structural editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 64,
+   "tier": 3,
+   "depends_on": [
+    "F063",
+    "F052"
+   ],
+   "description": "ftyp brands, meta/hdlr/pitm/iinf/infe/iloc/idat, iprp/ipco/ipma, iref (thmb/cdsc/auxl), item offset/extent recalc after edits, primary item, thumbnails, Exif/mime items; hvcC payload opaque."
+  },
+  {
+   "id": "F065",
+   "name": "avif: AVIF specifics, grid, gain maps",
+   "status": "TODO",
+   "passes": false,
+   "priority": 65,
+   "tier": 3,
+   "depends_on": [
+    "F064"
+   ],
+   "description": "av1C config fields, colr nclx/prof, pixi, clap/irot/imir, alpha auxl/prem, grid derivation (dimg, rows/cols/output dims), animated avis sequences, ISO 21496-1 gain-map items (investigate + inventory)."
+  },
+  {
+   "id": "F066",
+   "name": "avif/heic: lenient decode strategy",
+   "status": "TODO",
+   "passes": false,
+   "priority": 66,
+   "tier": 3,
+   "depends_on": [
+    "F063",
+    "F013"
+   ],
+   "description": "Evaluate rav1d (S31) build cost/MSRV for AV1 oracle preview; HEVC oracle feasibility; implement best viable preview path or record explicit limitation; structural editing never blocked (D010)."
+  },
+  {
+   "id": "F067",
+   "name": "jxl: container + codestream parser round-trip",
+   "status": "TODO",
+   "passes": false,
+   "priority": 67,
+   "tier": 3,
+   "depends_on": [
+    "F063"
+   ],
+   "description": "Container signature/ftyp/jxlc/jxlp partial streams/jxli/Exif/xml/brob boxes; codestream signature, SizeHeader, ImageMetadata, Preview/Animation headers, TOC, group section spans; entropy payloads opaque; fixture round-trip."
+  },
+  {
+   "id": "F068",
+   "name": "jxl: structural field editing",
+   "status": "TODO",
+   "passes": false,
+   "priority": 68,
+   "tier": 3,
+   "depends_on": [
+    "F067"
+   ],
+   "description": "Dimensions/ratios, bit depth/float/extra channels, orientation, color encoding fields, animation header, TOC size recalc policies, box ops, jbrd reconstruction data preserved."
+  },
+  {
+   "id": "F069",
+   "name": "jxl: decode strategy + preview",
+   "status": "TODO",
+   "passes": false,
+   "priority": 69,
+   "tier": 3,
+   "depends_on": [
+    "F067",
+    "F013"
+   ],
+   "description": "jxl-oxide oracle preview for valid/lenient-tolerable files; mutated-file behavior measured and documented; pixel re-encode path feasibility (no pure-Rust encoder known) recorded as limitation if absent."
+  },
+  {
+   "id": "F070",
+   "name": "jp2: JP2 box + codestream parser round-trip",
+   "status": "TODO",
+   "passes": false,
+   "priority": 70,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "JP2 signature/ftyp/jp2h (ihdr/bpcc/colr/pclr/cmap/cdef/res)/uuid/xml boxes; codestream SOC/SIZ/COD/COC/QCD/QCC/RGN/POC/TLM/PLM/PPM/PPT/CRG/COM/SOT/SOD/EOC; tile-part spans; fixture round-trip."
+  },
+  {
+   "id": "F071",
+   "name": "jp2: structural field editing + payload access",
+   "status": "TODO",
+   "passes": false,
+   "priority": 71,
+   "tier": 3,
+   "depends_on": [
+    "F070"
+   ],
+   "description": "SIZ geometry/tiles/components, COD progression/layers/codeblocks/precincts, QCD quantization, tile-part length recalc policies, packet data raw ops, marker insert/delete/reorder."
+  },
+  {
+   "id": "F072",
+   "name": "jp2: decode strategy",
+   "status": "TODO",
+   "passes": false,
+   "priority": 72,
+   "tier": 3,
+   "depends_on": [
+    "F070",
+    "F013"
+   ],
+   "description": "Survey pure-Rust JPEG 2000 decode options; implement viable preview path or record explicit oracle-less limitation in FORMAT_MATRIX; structural work independent (D010)."
+  },
+  {
+   "id": "F073",
+   "name": "jbig2: segment parser round-trip",
+   "status": "TODO",
+   "passes": false,
+   "priority": 73,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Standalone file header + PDF-embedded extraction, segment headers (number/type/page/length/referred-to), page info, region info, symbol dict, text region, halftone/pattern, generic/refinement regions, custom Huffman tables, extension segments, end-of-stripe/file; MQ-coded spans opaque."
+  },
+  {
+   "id": "F074",
+   "name": "jbig2: field editing + decode strategy",
+   "status": "TODO",
+   "passes": false,
+   "priority": 74,
+   "tier": 3,
+   "depends_on": [
+    "F073"
+   ],
+   "description": "Segment field edits, insert/delete/reorder with referred-to consistency, payload raw ops; MQ arithmetic decoder feasibility assessment; preview path or documented limitation (D010)."
+  },
+  {
+   "id": "F075",
+   "name": "tga: TGA adapter (parse/fields/pixels)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 75,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Header (id len, colormap, image type, origin, dims, bpp, descriptor), id/colormap data, RLE packets, developer/extension areas + footer; own decoder; field + pixel + palette edits; round-trip."
+  },
+  {
+   "id": "F076",
+   "name": "pnm: PNM/PAM adapter (P1-P7)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 76,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Magic/whitespace/comments/dims/maxval headers, PAM tupletype/depth, ASCII and binary samples, text-layout-preserving edits, own decoder, pixel edits, round-trip."
+  },
+  {
+   "id": "F077",
+   "name": "qoi: QOI adapter",
+   "status": "TODO",
+   "passes": false,
+   "priority": 77,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Header (magic/dims/channels/colorspace), op stream (INDEX/DIFF/LUMA/RUN/RGB/RGBA) inspection/editing, end marker, own decoder (crate stale per S04), pixel edits + re-encode, round-trip."
+  },
+  {
+   "id": "F078",
+   "name": "hdr: Radiance RGBE adapter (float samples)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 78,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Signature/format line, header variables (EXPOSURE/GAMMA/PRIMARIES), resolution string, old/new RLE scanlines, RGBE<->float conversion incl. special values; float sample editing (category J HDR), round-trip."
+  },
+  {
+   "id": "F079",
+   "name": "psd: PSD/PSB structural adapter",
+   "status": "TODO",
+   "passes": false,
+   "priority": 79,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Header, color mode data, image resources, layer records (count, rects, channel info, masks, names), channel RLE payload access, layer ops; composite decode best-effort (D013); round-trip."
+  },
+  {
+   "id": "F080",
+   "name": "exr: OpenEXR adapter (optional)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 80,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "optional": true,
+   "description": "Optional: exr crate oracle + structural header/channel access; float/HDR coverage already required via F078 (D013)."
+  },
+  {
+   "id": "F081",
+   "name": "dds: DDS structural adapter (mipmaps)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 81,
+   "tier": 3,
+   "depends_on": [
+    "F011"
+   ],
+   "description": "Magic, DDS_HEADER (dims, mip count, pitch, pixelformat/FourCC/DXGI), DX10 extension, mipmap chain structure editing, uncompressed surface pixel edits; BCn payload raw access with decode limitation documented (D013); round-trip."
+  },
+  {
+   "id": "F082",
+   "name": "cross: search/filter engine",
+   "status": "TODO",
+   "passes": false,
+   "priority": 82,
+   "tier": 3,
+   "depends_on": [
+    "F038",
+    "F058"
+   ],
+   "description": "Byte pattern/hex-string search, field predicate filters, structure-kind filters across tree and hex; CLI + UI integration."
+  },
+  {
+   "id": "F083",
+   "name": "cross: mutation config portability",
+   "status": "TODO",
+   "passes": false,
+   "priority": 83,
+   "tier": 3,
+   "depends_on": [
+    "F009"
+   ],
+   "description": "Parameterized op templates export/import (JSON), replay across different files with hash checks + explicit warnings, config versioning."
+  },
+  {
+   "id": "F084",
+   "name": "cross: conversion/re-encode boundaries",
+   "status": "TODO",
+   "passes": false,
+   "priority": 84,
+   "tier": 3,
+   "depends_on": [
+    "F013",
+    "F023"
+   ],
+   "description": "Explicit format conversion command/flow (never implicit), lossy-conversion warnings, preservation guarantees documented per path (category V re-encoding)."
+  },
+  {
+   "id": "F085",
+   "name": "cross: streaming/large-file strategy",
+   "status": "TODO",
+   "passes": false,
+   "priority": 85,
+   "tier": 3,
+   "depends_on": [
+    "F012"
+   ],
+   "description": "Chunked reading, lazy payload spans, allocation caps under real large files, incremental parse behavior documented (category V streaming)."
+  },
+  {
+   "id": "F086",
+   "name": "docs: final inventory + coverage reconciliation",
+   "status": "TODO",
+   "passes": false,
+   "priority": 86,
+   "tier": 3,
+   "depends_on": [
+    "F065",
+    "F069",
+    "F072",
+    "F074",
+    "F078",
+    "F079",
+    "F081",
+    "F082",
+    "F083",
+    "F084",
+    "F085"
+   ],
+   "description": "Sweep all categories A-V and every shard; reconcile FORMAT_MATRIX with actual verified behavior; document all unsupported capabilities and limitations; no silent scope drops."
+  },
+  {
+   "id": "F087",
+   "name": "release: full verification + FINAL.md + deliverable",
+   "status": "TODO",
+   "passes": false,
+   "priority": 87,
+   "tier": 3,
+   "depends_on": [
+    "F086"
+   ],
+   "description": "Full test suite run, release build, HANDOFF/FINAL.md per PROTOCOL Part 8, deliverable presentation; only after every non-optional feature DONE."
+  },
+  {
+   "id": "F088",
+   "name": "verify: proptest parse-never-panics (optional)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 88,
+   "tier": 3,
+   "depends_on": [
+    "F010",
+    "F014"
+   ],
+   "optional": true,
+   "description": "Optional property test: seeded mutations of generated fixtures never panic any adapter parse/preview path."
+  },
+  {
+   "id": "F089",
+   "name": "verify: differential oracle harness (optional)",
+   "status": "TODO",
+   "passes": false,
+   "priority": 89,
+   "tier": 3,
+   "depends_on": [
+    "F013"
+   ],
+   "optional": true,
+   "description": "Optional differential comparison of tolerant decoders vs png/zune-jpeg/gif/tiff/image-webp/jxl-oxide on valid generated fixtures."
+  }
+ ]
 }

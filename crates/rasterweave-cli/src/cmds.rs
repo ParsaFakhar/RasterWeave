@@ -1,4 +1,5 @@
-//! Command bodies (F038 foundation + F039 raw/diff). Every command is a thin shell over the
+//! Command bodies (F038 foundation, F039 raw/diff, F040 structural,
+//! F041 mutate/session/preview). Every command is a thin shell over the
 //! core APIs: registry detection, guarded parse, tree paths, document bytes,
 //! adapter serialize. No format or engine logic lives here.
 
@@ -10,18 +11,25 @@ use std::sync::Arc;
 use rasterweave_core::adapter::ParseOutcome;
 use rasterweave_core::diff::{diff_bytes, structure_diff, DiffKind};
 use rasterweave_core::document::Document;
-use rasterweave_core::limits::{guarded_parse, to_usize};
+use rasterweave_core::limits::{guarded_parse, to_usize, Limits};
 use rasterweave_core::ops::{Editor, MutationOp, OpOutcome};
-use rasterweave_core::session::sha256_hex;
+use rasterweave_core::preview::{guarded_preview, PreviewLimits};
+use rasterweave_core::session::{compare_sessions, replay as replay_session, sha256_hex, SessionFile};
 use rasterweave_core::tree::{Field, FieldValue, PathTarget, Span, StructureTree};
-use rasterweave_core::validation::{RecalcPolicy, ValidityMode};
+use rasterweave_core::validation::{RecalcPolicy, ValidityMode, ValidationReport};
+use rasterweave_core::vary::{
+    apply_variation, StrategyWeight, VariationConfig, VariationStep, VariationStrategy,
+};
 use serde_json::json;
 
 use crate::load::{load, parse, Loaded};
+use crate::png_out::encode_png;
 use crate::render::{
     detection_lines, flags_str, hex_string, hexdump, issue_line, show_value, span_str, tree_lines,
 };
-use crate::{parse_int, parse_recalc, Cli, CliResult, DataArgs, DestArgs, RawCmd, StructCmd};
+use crate::{
+    parse_int, parse_recalc, Cli, CliResult, DataArgs, DestArgs, RawCmd, SessionCmd, StructCmd,
+};
 
 /// Raw-byte display caps: text 64 bytes, JSON 4096 bytes — always with an
 /// explicit total/truncation marker, never silent.
@@ -859,6 +867,393 @@ pub(crate) fn validate(cli: &Cli, file: &Path, out: &mut dyn Write) -> CliResult
     }
     writeln!(out, "validation: {:?} ({} issues)", p.outcome.status(), p.outcome.issues.len())?;
     for i in &p.outcome.issues {
+        writeln!(out, "  {}", issue_line(i))?;
+    }
+    Ok(())
+}
+
+// ---- F041: seeded mutation, session tools, preview ------------------------
+
+/// Read a file under the resource limits WITHOUT format detection (session
+/// replay/export work on any bytes, recognized or not).
+fn read_limited(path: &Path) -> CliResult<Arc<[u8]>> {
+    let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Limits::default().check_file(meta.len())?;
+    Ok(fs::read(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .into())
+}
+
+/// Parse a strategy name (the serde snake_case spelling).
+fn strategy_arg(s: &str) -> CliResult<VariationStrategy> {
+    Ok(match s {
+        "field_jitter" => VariationStrategy::FieldJitter,
+        "enum_sweep" => VariationStrategy::EnumSweep,
+        "structure_shuffle" => VariationStrategy::StructureShuffle,
+        "structure_duplicate" => VariationStrategy::StructureDuplicate,
+        "structure_drop" => VariationStrategy::StructureDrop,
+        "bit_flips" => VariationStrategy::BitFlips,
+        "payload_corruption" => VariationStrategy::PayloadCorruption,
+        _ => {
+            return Err(format!(
+                "unknown strategy {s:?}; expected field_jitter, enum_sweep, structure_shuffle, \
+                 structure_duplicate, structure_drop, bit_flips or payload_corruption"
+            )
+            .into())
+        }
+    })
+}
+
+fn variation_config(seed: &str, ops: &str, strategies: &[String]) -> CliResult<VariationConfig> {
+    let seed = parse_int(seed)?;
+    let ops = usize_arg(ops)?;
+    if ops == 0 {
+        return Err("--ops must be at least 1".into());
+    }
+    let strategies = if strategies.is_empty() {
+        VariationConfig::new(seed, ops).strategies
+    } else {
+        strategies
+            .iter()
+            .map(|s| strategy_arg(s).map(|strategy| StrategyWeight { strategy, weight: 1 }))
+            .collect::<CliResult<Vec<_>>>()?
+    };
+    Ok(VariationConfig { seed, ops, strategies })
+}
+
+/// Everything the mutate / session-save reports need.
+struct MutationRun {
+    adapter: String,
+    config: VariationConfig,
+    steps: Vec<VariationStep>,
+    /// Captured from the edit-log state: export-time policy fixups are NOT
+    /// log ops, so `session.modified` is the pre-fixup materialization.
+    session: SessionFile,
+    bytes: Vec<u8>,
+    validation: Option<ParseOutcome>,
+}
+
+/// Generate + apply a seeded variation, capture the session, then run the
+/// shared finalize tail (re-parse → requested fixups → serialize → validate).
+fn run_mutation(
+    cli: &Cli,
+    file: &Path,
+    seed: &str,
+    ops: &str,
+    strategies: &[String],
+) -> CliResult<MutationRun> {
+    let config = variation_config(seed, ops, strategies)?;
+    let loaded = load(cli, file)?;
+    let overrides = parse_recalc(&cli.recalc)?;
+    let mode = ValidityMode::from(cli.mode);
+    let p = parse(&loaded)?;
+    let mut editor = Editor::new(loaded.bytes.clone()).with_tree(p.outcome.tree);
+    // apply_variation tags each step with its own mode and restores this one.
+    editor.set_mode(mode);
+    let steps = apply_variation(&mut editor, &config)?;
+    let edited = editor.materialize()?;
+    let adapter = loaded
+        .registry
+        .get(&p.adapter)
+        .ok_or_else(|| format!("adapter {} is not registered", p.adapter))?;
+    let edited_parse = guarded_parse(adapter, &edited, &loaded.limits);
+    let report = ValidationReport { issues: edited_parse.outcome.issues.clone() };
+    let session = SessionFile::capture(&editor, Some(p.adapter.clone()), Some(config.seed), &report)?;
+    let (bytes, validation) = finalize_edit(&loaded, Some(&p.adapter), edited, mode, &overrides)?;
+    Ok(MutationRun { adapter: p.adapter, config, steps, session, bytes, validation })
+}
+
+pub(crate) fn mutate(
+    cli: &Cli,
+    file: &Path,
+    seed: &str,
+    ops: &str,
+    strategies: &[String],
+    session_path: Option<&Path>,
+    dest: &DestArgs,
+    out: &mut dyn Write,
+) -> CliResult<()> {
+    if let Some(sp) = session_path {
+        let image_dest: &Path = if dest.in_place {
+            file
+        } else {
+            dest.output.as_deref().ok_or("specify -o <path> or --in-place")?
+        };
+        if same_file(sp, image_dest)? {
+            return Err("session path must differ from the output image path".into());
+        }
+    }
+    let run = run_mutation(cli, file, seed, ops, strategies)?;
+    let dest_path = write_protected(file, &run.bytes, dest.output.as_deref(), dest.in_place)?;
+    if let Some(sp) = session_path {
+        let json = run.session.to_json()?;
+        write_protected(file, json.as_bytes(), Some(sp), false)?;
+    }
+    if cli.json {
+        return print_json(out, &json!({
+            "output": dest_path.display().to_string(),
+            "seed": run.config.seed,
+            "requested_ops": run.config.ops,
+            "applied_ops": run.steps.len(),
+            "steps": run.steps,
+            "session": session_path.map(|p| p.display().to_string()),
+            "len": run.bytes.len(),
+            "sha256": sha256_hex(&run.bytes),
+            "adapter": run.adapter,
+            "mode": ValidityMode::from(cli.mode),
+            "in_place": dest.in_place,
+            "validation": run.validation.as_ref().map(|v| json!({"status": v.status(), "issues": v.issues})),
+        }));
+    }
+    writeln!(
+        out,
+        "mutated with seed {}: {}/{} ops applied → {} bytes to {}",
+        run.config.seed,
+        run.steps.len(),
+        run.config.ops,
+        run.bytes.len(),
+        dest_path.display()
+    )?;
+    for s in &run.steps {
+        writeln!(out, "  [{:?}] {}", s.strategy, s.note)?;
+    }
+    if let Some(sp) = session_path {
+        writeln!(out, "session: {} (edit-log state; export fixups are not log ops)", sp.display())?;
+    }
+    match &run.validation {
+        Some(v) => {
+            writeln!(out, "validation: {:?}", v.status())?;
+            for i in &v.issues {
+                writeln!(out, "  {}", issue_line(i))?;
+            }
+        }
+        None => writeln!(out, "validation: skipped (no format adapter)")?,
+    }
+    Ok(())
+}
+
+fn load_session(path: &Path) -> CliResult<SessionFile> {
+    SessionFile::load(path).map_err(|e| format!("{}: {e}", path.display()).into())
+}
+
+fn report_replay(
+    cli: &Cli,
+    path: &Path,
+    s: &SessionFile,
+    r: &rasterweave_core::session::ReplayOutcome,
+    out: &mut dyn Write,
+) -> CliResult<()> {
+    if cli.json {
+        return print_json(out, &json!({
+            "session": path.display().to_string(),
+            "hash_match": r.hash_match,
+            "forced": r.forced,
+            "modified_sha256": r.modified_sha256,
+            "recorded_sha256": s.modified.sha256,
+            "warnings": r.warnings,
+        }));
+    }
+    writeln!(out, "replay: {} ({} ops)", path.display(), s.ops.len())?;
+    writeln!(out, "modified sha256 {} — hash match: {}", r.modified_sha256, r.hash_match)?;
+    for w in &r.warnings {
+        writeln!(out, "warning: {w}")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn session_cmd(cli: &Cli, cmd: &SessionCmd, out: &mut dyn Write) -> CliResult<()> {
+    match cmd {
+        SessionCmd::Save { file, seed, ops, strategies, output } => {
+            let run = run_mutation(cli, file, seed, ops, strategies)?;
+            let json = run.session.to_json()?;
+            let dest = write_protected(file, json.as_bytes(), Some(output.as_path()), false)?;
+            if cli.json {
+                return print_json(out, &json!({
+                    "session": dest.display().to_string(),
+                    "seed": run.config.seed,
+                    "ops": run.session.ops.len(),
+                    "original": run.session.original,
+                    "modified": run.session.modified,
+                    "validation": {
+                        "status": run.session.validation.status,
+                        "issues": run.session.validation.issues,
+                    },
+                }));
+            }
+            writeln!(out, "session saved: {} ({} ops, seed {})", dest.display(), run.session.ops.len(), run.config.seed)?;
+            writeln!(out, "original {} ({} bytes)", run.session.original.sha256, run.session.original.len)?;
+            writeln!(out, "modified {} ({} bytes)", run.session.modified.sha256, run.session.modified.len)?;
+            writeln!(out, "validation: {:?}", run.session.validation.status)?;
+            Ok(())
+        }
+        SessionCmd::Replay { original, session, force } => {
+            let s = load_session(session)?;
+            let r = replay_session(&s, read_limited(original)?, *force)?;
+            report_replay(cli, session, &s, &r, out)
+        }
+        SessionCmd::Export { session, original, force, output } => {
+            let s = load_session(session)?;
+            let r = replay_session(&s, read_limited(original)?, *force)?;
+            let modified = r.doc.materialize()?;
+            let dest = write_protected(original, &modified, Some(output.as_path()), false)?;
+            if cli.json {
+                return print_json(out, &json!({
+                    "output": dest.display().to_string(),
+                    "len": modified.len(),
+                    "sha256": r.modified_sha256,
+                    "hash_match": r.hash_match,
+                    "forced": r.forced,
+                    "warnings": r.warnings,
+                }));
+            }
+            writeln!(out, "exported {} bytes to {} (hash match: {})", modified.len(), dest.display(), r.hash_match)?;
+            for w in &r.warnings {
+                writeln!(out, "warning: {w}")?;
+            }
+            Ok(())
+        }
+        SessionCmd::Import { session } => {
+            let s = load_session(session)?;
+            if cli.json {
+                return print_json(out, &serde_json::to_value(&s)?);
+            }
+            writeln!(out, "session: {} (schema v{}, {} v{})", session.display(), s.schema_version, s.app.name, s.app.version)?;
+            writeln!(out, "original {} ({} bytes)", s.original.sha256, s.original.len)?;
+            writeln!(out, "modified {} ({} bytes)", s.modified.sha256, s.modified.len)?;
+            if let Some(seed) = s.seed {
+                writeln!(out, "seed: {seed}")?;
+            }
+            writeln!(out, "{} ops:", s.ops.len())?;
+            for (i, op) in s.ops.iter().enumerate() {
+                writeln!(out, "  {i}: {:?} {}", op.kind, op.target.as_deref().unwrap_or("(bytes)"))?;
+            }
+            writeln!(out, "validation: {:?}", s.validation.status)?;
+            for i in &s.validation.issues {
+                writeln!(out, "  {}", issue_line(i))?;
+            }
+            Ok(())
+        }
+        SessionCmd::Compare { a, b, original, original_a, original_b, force } => {
+            let sa = load_session(a)?;
+            let sb = load_session(b)?;
+            let mut oa = original_a.clone().or_else(|| original.clone());
+            let mut ob = original_b.clone().or_else(|| original.clone());
+            // One shared original serves both when the recorded hashes match.
+            if sa.original.sha256 == sb.original.sha256 {
+                if oa.is_none() {
+                    oa = ob.clone();
+                }
+                if ob.is_none() {
+                    ob = oa.clone();
+                }
+            }
+            let ma = match &oa {
+                Some(p) => Some(replay_session(&sa, read_limited(p)?, *force)?.doc.materialize()?),
+                None => None,
+            };
+            let mb = match &ob {
+                Some(p) => Some(replay_session(&sb, read_limited(p)?, *force)?.doc.materialize()?),
+                None => None,
+            };
+            match (ma, mb) {
+                (Some(x), Some(y)) => {
+                    let cmp = compare_sessions(&sa, &sb, &x, &y);
+                    if cli.json {
+                        return print_json(out, &serde_json::to_value(&cmp)?);
+                    }
+                    writeln!(out, "same original: {}  same modified: {}  ops equal: {}", cmp.same_original, cmp.same_modified, cmp.ops_equal)?;
+                    writeln!(out, "common prefix: {} of {} / {} ops", cmp.common_prefix_ops, cmp.a_ops, cmp.b_ops)?;
+                    if let Some(i) = cmp.first_divergence {
+                        writeln!(out, "first divergence at op {i}")?;
+                    }
+                    if cmp.byte_diff.is_empty() {
+                        writeln!(out, "modified outputs are byte-identical")?;
+                    } else {
+                        writeln!(
+                            out,
+                            "byte diff: {} changed, {} inserted, {} deleted region(s)",
+                            cmp.byte_diff.count(DiffKind::Changed),
+                            cmp.byte_diff.count(DiffKind::Inserted),
+                            cmp.byte_diff.count(DiffKind::Deleted)
+                        )?;
+                    }
+                    Ok(())
+                }
+                _ => {
+                    let common = sa.ops.iter().zip(sb.ops.iter()).take_while(|(x, y)| x == y).count();
+                    let ops_equal = common == sa.ops.len() && common == sb.ops.len();
+                    let note = "byte diff skipped: no original for one or both sessions \
+                                (use --original / --original-a / --original-b)";
+                    if cli.json {
+                        return print_json(out, &json!({
+                            "same_original": sa.original.sha256 == sb.original.sha256,
+                            "same_modified": sa.modified.sha256 == sb.modified.sha256,
+                            "ops_equal": ops_equal,
+                            "common_prefix_ops": common,
+                            "a_ops": sa.ops.len(),
+                            "b_ops": sb.ops.len(),
+                            "first_divergence": if ops_equal { None } else { Some(common) },
+                            "byte_diff": null,
+                            "note": note,
+                        }));
+                    }
+                    writeln!(out, "same original: {}  same modified: {}  ops equal: {}",
+                        sa.original.sha256 == sb.original.sha256,
+                        sa.modified.sha256 == sb.modified.sha256,
+                        ops_equal)?;
+                    writeln!(out, "common prefix: {} of {} / {} ops", common, sa.ops.len(), sb.ops.len())?;
+                    if !ops_equal {
+                        writeln!(out, "first divergence at op {common}")?;
+                    }
+                    writeln!(out, "{note}")?;
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn preview(cli: &Cli, file: &Path, dest: &DestArgs, out: &mut dyn Write) -> CliResult<()> {
+    let loaded = load(cli, file)?;
+    let Some(id) = loaded.detection.chosen.as_deref() else {
+        return Err("no adapter recognized the input; force one with --format <id> (see `sniff`); \
+                    preview needs a format"
+            .into());
+    };
+    let adapter = loaded
+        .registry
+        .get(id)
+        .ok_or_else(|| format!("adapter {id} is not registered"))?;
+    let editor = Editor::new(loaded.bytes.clone());
+    let outcome = guarded_preview(adapter, editor.document(), &PreviewLimits::default());
+    let Some(image) = &outcome.image else {
+        let msg = outcome.issues.iter().map(issue_line).collect::<Vec<_>>().join("; ");
+        return Err(format!("preview failed: {msg}").into());
+    };
+    let png = encode_png(image.width, image.height, &image.rgba)?;
+    let dest_path = write_protected(file, &png, dest.output.as_deref(), dest.in_place)?;
+    if cli.json {
+        return print_json(out, &json!({
+            "output": dest_path.display().to_string(),
+            "adapter": id,
+            "width": image.width,
+            "height": image.height,
+            "partial": outcome.partial,
+            "issues": outcome.issues,
+            "len": png.len(),
+            "sha256": sha256_hex(&png),
+        }));
+    }
+    writeln!(
+        out,
+        "preview {}x{}{} → {} ({} bytes)",
+        image.width,
+        image.height,
+        if outcome.partial { " (partial)" } else { "" },
+        dest_path.display(),
+        png.len()
+    )?;
+    for i in &outcome.issues {
         writeln!(out, "  {}", issue_line(i))?;
     }
     Ok(())
