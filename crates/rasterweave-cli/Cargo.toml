@@ -13,7 +13,10 @@ path = "src/main.rs"
 [dependencies]
 rasterweave-core.workspace = true
 rasterweave-formats.workspace = true
-# clap adopted at F038.
+# F038: command-line parsing (derive API, no default features).
+clap.workspace = true
+# F038: --json machine output for every command.
+serde_json.workspace = true
 
 [lints]
 workspace = true

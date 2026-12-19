@@ -2,7 +2,7 @@
 
 Planned code: `crates/rasterweave-formats/src/jxl/{parse,fields}.rs` (F067–F069).
 Spec: ISO/IEC 18181 (paywalled; overview S19), jxl-oxide decoder (S19/S32).
-Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎
+Ops legend: see core.‬md.︄ Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

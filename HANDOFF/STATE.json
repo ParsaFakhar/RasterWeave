@@ -1,8 +1,8 @@
 {
-  "run": 18,
+  "run": 19,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F038",
-  "next_action": "F038 IN_PROGRESS (run 18): cli foundation commands. PLAN: read TASK.md CLI section + core adapter/tree/ops/policy APIs; clap 4 derive skeleton in rasterweave-cli; commands: info/sniff (registry + confidence ladder), tree (--json), hex range dump, get field by path, export bytes; global --mode/--recalc/--json; never overwrite input without explicit flag; CLI smoke tests on generated fixtures; own gate at end.",
+  "current_feature": "F040",
+  "next_action": "F040 IN_PROGRESS (run 19): implementing set + struct insert|delete|dup|reorder. Next: read set_field/insert_node lowering + adapter apply impls; add Set/Struct commands (initial tree attached; adapter.apply dispatch then editor.apply; F039 pipeline for serialize+validation); tests; ONE gate; records D040 + commit.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -459,8 +459,8 @@
     {
       "id": "F038",
       "name": "cli: foundation commands",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 38,
       "tier": 1,
       "depends_on": [
@@ -472,8 +472,8 @@
     {
       "id": "F039",
       "name": "cli: raw binary commands",
-      "status": "TODO",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 39,
       "tier": 1,
       "depends_on": [
@@ -486,7 +486,7 @@
     {
       "id": "F040",
       "name": "cli: structural edit commands",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 40,
       "tier": 1,
