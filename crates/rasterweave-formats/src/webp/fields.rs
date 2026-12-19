@@ -24,7 +24,7 @@
 
 use rasterweave_core::limits::Limits;
 use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
-use rasterweave_core::tree::{FieldValue, NodeKind, PathTarget, Span, StructureTree};
+use rasterweave_core::tree::{FieldValue, NodeId, NodeKind, PathTarget, Span, StructureTree};
 use rasterweave_core::validation::{Severity, ValidityMode};
 
 use super::parse::{order_issues, parse_webp};
@@ -126,8 +126,9 @@ pub fn validate_op(editor: &Editor, op: &MutationOp) -> Result<(), MutationError
 
 /// Insert a well-formed chunk at root-child `index` (child 0 is the
 /// `riff_header` node; chunk *k* sits at child *k+1* in an intact file).
-/// Builds FourCC + u32 LE size + payload + zero pad when the payload is odd.
-/// The declared RIFF size is an export-time policy (`webp.riff_size`).
+/// Builds FourCC + u32 LE size + payload + zero pad when the payload is odd;
+/// in Preserve mode the declared RIFF size is rebuilt in the same
+/// transaction, elsewhere it stays an export-time policy (`webp.riff_size`).
 pub fn insert_chunk(editor: &mut Editor, index: usize, fourcc: &[u8; 4], payload: &[u8]) -> Result<OpOutcome, MutationError> {
     let size = u32::try_from(payload.len()).map_err(|_| MutationError::ValueOutOfRange {
         target: "webp/insert_chunk".into(),
@@ -144,28 +145,28 @@ pub fn insert_chunk(editor: &mut Editor, index: usize, fourcc: &[u8; 4], payload
     let parent = editor.tree().and_then(|t| t.node(t.root()).map(|n| n.label.clone())).unwrap_or_else(|| "webp".into());
     let op = MutationOp::InsertNode { parent, index, label, bytes };
     validate_op(editor, &op)?;
-    editor.apply(&op)
+    apply_structural(editor, &op)
 }
 
 /// Delete a chunk's bytes (node collapses; re-parse to refresh).
 pub fn delete_chunk(editor: &mut Editor, target: &str) -> Result<OpOutcome, MutationError> {
     let op = MutationOp::DeleteNode { target: target.into() };
     validate_op(editor, &op)?;
-    editor.apply(&op)
+    apply_structural(editor, &op)
 }
 
 /// Duplicate a chunk immediately after itself.
 pub fn duplicate_chunk(editor: &mut Editor, target: &str) -> Result<OpOutcome, MutationError> {
     let op = MutationOp::DuplicateNode { target: target.into() };
     validate_op(editor, &op)?;
-    editor.apply(&op)
+    apply_structural(editor, &op)
 }
 
 /// Move a chunk to root-child index `to`.
 pub fn reorder_chunk(editor: &mut Editor, target: &str, to: usize) -> Result<OpOutcome, MutationError> {
     let op = MutationOp::ReorderNode { target: target.into(), to };
     validate_op(editor, &op)?;
-    editor.apply(&op)
+    apply_structural(editor, &op)
 }
 
 /// Re-parse after byte-level edits and install fresh spans (D015).
@@ -174,6 +175,143 @@ fn resync(editor: &mut Editor) -> Result<(), MutationError> {
     let parsed = parse_webp(&fresh, &Limits::default());
     editor.set_tree(parsed.tree);
     Ok(())
+}
+
+/// End of the RIFF body implied by the tree (last non-trailing root child).
+fn body_end(tree: &StructureTree) -> u64 {
+    let mut end = 12u64;
+    if let Some(root) = tree.node(tree.root()) {
+        for &cid in &root.children {
+            let Some(n) = tree.node(cid) else { continue };
+            if n.flags.trailing || n.label == "trailing" {
+                continue;
+            }
+            if let Some(e) = n.span.checked_end() {
+                end = end.max(e);
+            }
+        }
+    }
+    end
+}
+
+/// Span of the declared RIFF body size (header bytes 4..8).
+fn riff_size_field(tree: &StructureTree) -> Option<Span> {
+    let root = tree.node(tree.root())?;
+    for &cid in &root.children {
+        let Some(n) = tree.node(cid) else { continue };
+        if let Some(f) = n.fields.iter().find(|f| f.name == "riff_size" && f.span.len == 4) {
+            return Some(f.span);
+        }
+    }
+    None
+}
+
+/// `RawReplace` that keeps the declared RIFF size in step with a byte edit of
+/// `delta` bytes at `pos`. Edits inside trailing data change no body size.
+fn riff_fixup(tree: &StructureTree, pos: u64, delta: i64) -> Option<MutationOp> {
+    if delta == 0 {
+        return None;
+    }
+    let field = riff_size_field(tree)?;
+    let end = body_end(tree);
+    if pos > end {
+        return None;
+    }
+    let base = i64::try_from(end).ok()?;
+    let new_end = u64::try_from(base.checked_add(delta)?).ok()?;
+    if new_end < 12 || new_end > 8 + u64::from(u32::MAX) {
+        return None;
+    }
+    Some(MutationOp::RawReplace {
+        range: field,
+        bytes: u32::try_from(new_end - 8).ok()?.to_le_bytes().to_vec(),
+    })
+}
+
+/// Where a structural op edits and how many bytes it adds (negative =
+/// removes); mirrors the generic engine's own position rules.
+fn edit_point(tree: &StructureTree, op: &MutationOp) -> Option<(NodeId, u64, i64)> {
+    match op {
+        MutationOp::InsertNode { parent, index, bytes, .. } => {
+            let PathTarget::Node(pid) = tree.resolve_path(parent)? else { return None };
+            let p = tree.node(pid)?;
+            let pos = match p.children.get(*index).and_then(|&c| tree.node(c)) {
+                Some(child) => child.span.start,
+                None => p
+                    .children
+                    .last()
+                    .and_then(|&c| tree.node(c))
+                    .map(|n| n.span.checked_end().unwrap_or(n.span.start))
+                    .unwrap_or(p.span.start),
+            };
+            Some((pid, pos, i64::try_from(bytes.len()).ok()?))
+        }
+        MutationOp::DeleteNode { target } => {
+            let PathTarget::Node(nid) = tree.resolve_path(target)? else { return None };
+            let n = tree.node(nid)?;
+            Some((n.parent?, n.span.start, -i64::try_from(n.span.len).ok()?))
+        }
+        MutationOp::DuplicateNode { target } => {
+            let PathTarget::Node(nid) = tree.resolve_path(target)? else { return None };
+            let n = tree.node(nid)?;
+            Some((n.parent?, n.span.checked_end()?, i64::try_from(n.span.len).ok()?))
+        }
+        _ => None,
+    }
+}
+
+/// Size rebuilds that keep a structural edit parseable: every enclosing
+/// chunk's `chunk_size` plus the RIFF body size, computed from the PRE-edit
+/// spans. Required in-transaction because the declared RIFF size bounds the
+/// next parse: a stale (too small) size would truncate the inserted bytes
+/// and hide them from the export-time policies.
+fn size_fixups(tree: &StructureTree, op: &MutationOp) -> Vec<MutationOp> {
+    let Some((anchor, pos, delta)) = edit_point(tree, op) else { return Vec::new() };
+    let mut ops = Vec::new();
+    let mut cur = Some(anchor);
+    while let Some(nid) = cur {
+        let Some(n) = tree.node(nid) else { break };
+        cur = n.parent;
+        if n.kind != NodeKind::Structure {
+            continue;
+        }
+        let Some(f) = n.fields.iter().find(|f| f.name == "chunk_size" && f.span.len == 4) else {
+            continue;
+        };
+        let pad = u64::from(n.fields.iter().any(|f| f.name == "pad"));
+        let Ok(base) = i64::try_from(n.span.len) else { continue };
+        let Some(grown) = base.checked_add(delta) else { continue };
+        let Ok(new_len) = u64::try_from(grown) else { continue };
+        let Some(payload) = new_len.checked_sub(8 + pad) else { continue };
+        let Ok(value) = u32::try_from(payload) else { continue };
+        ops.push(MutationOp::RawReplace { range: f.span, bytes: value.to_le_bytes().to_vec() });
+    }
+    if let Some(op) = riff_fixup(tree, pos, delta) {
+        ops.push(op);
+    }
+    ops
+}
+
+/// Apply a structural op plus its size fixups as ONE transaction (Preserve
+/// maintains the declared sizes; Structural/Raw leave them stale on purpose).
+fn apply_structural(editor: &mut Editor, op: &MutationOp) -> Result<OpOutcome, MutationError> {
+    let fixups = if editor.policies().mode == ValidityMode::Preserve {
+        editor.tree().map(|t| size_fixups(t, op)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if fixups.is_empty() {
+        // Structural/Raw (or length-neutral edits): the generic engine only;
+        // the tree keeps the pre-edit spans so export-time policies still see
+        // the inserted bytes (D021).
+        return editor.apply(op);
+    }
+    let mut ops = Vec::with_capacity(fixups.len() + 1);
+    ops.push(op.clone());
+    ops.extend(fixups);
+    let out = editor.apply_many(&ops)?.remove(0);
+    resync(editor)?;
+    Ok(out)
 }
 
 /// Minimum payload size a chunk must keep in Preserve mode so its typed
@@ -247,6 +385,15 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
     } else if !want_pad && pad_present {
         ops.push(MutationOp::RawDelete { range: Span::new(pad_at, 1) });
     }
+    // The chunk's total length change also moves the RIFF body end; a stale
+    // declared size would truncate the re-parse (see `size_fixups`).
+    let new_total_chunk = new_total + u64::from(want_pad);
+    let old_total_chunk = chunk_payload_len + u64::from(pad_present);
+    if let (Ok(a), Ok(b)) = (i64::try_from(new_total_chunk), i64::try_from(old_total_chunk)) {
+        if let Some(op) = riff_fixup(tree, payload.start, a - b) {
+            ops.push(op);
+        }
+    }
     let mut outcomes = editor.apply_many(&ops)?;
     let out = outcomes.pop().ok_or(MutationError::UnsupportedValue { target: "webp".into(), what: "no payload ops applied" })?;
     resync(editor)?;
@@ -254,7 +401,9 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
 }
 
 /// The adapter hook (F043): payload-resize lowering first, then ordering
-/// validation; everything else is left to the generic engine (`Ok(None)`).
+/// validation; Preserve-mode container structural edits are applied with
+/// their size fixups here, everything else is left to the generic engine
+/// (`Ok(None)`).
 pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
     if let MutationOp::SetField { target, value: FieldValue::Bytes(data) } = op {
         if let Some(out) = payload_edit(editor, target, data)? {
@@ -262,6 +411,17 @@ pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<
         }
     }
     validate_op(editor, op)?;
+    if editor.policies().mode == ValidityMode::Preserve
+        && matches!(
+            op,
+            MutationOp::InsertNode { .. }
+                | MutationOp::DeleteNode { .. }
+                | MutationOp::DuplicateNode { .. }
+                | MutationOp::ReorderNode { .. }
+        )
+    {
+        return Ok(Some(apply_structural(editor, op)?));
+    }
     Ok(None)
 }
 
@@ -404,8 +564,9 @@ mod tests {
         apply(&mut ed, &MutationOp::SetField { target: "webp/ALPH[0]/data".into(), value: FieldValue::Bytes(vec![0x11, 0x22, 0x33]) }).unwrap();
         assert_eq!(field_u64(&ed, "webp/ALPH[0]/chunk_size"), 4);
         let out = reparse(&mut ed);
-        // Declared RIFF size is stale until the export policy runs.
-        assert!(out.issues.iter().any(|i| i.code == "webp.riff_size"));
+        // The RIFF size moves in-transaction (a stale smaller size would
+        // truncate the very next parse — D045).
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
         let bytes = WebpAdapter.serialize(&ed).unwrap();
         let out2 = parse_webp(&bytes, &Limits::default());
         assert_eq!(out2.status(), ValidationStatus::Valid, "{:?}", out2.issues);
@@ -452,6 +613,57 @@ mod tests {
         apply(&mut ed, &MutationOp::RawInsert { at: 12, bytes: vec![0; 4] }).unwrap();
         let raw_out = WebpAdapter.serialize(&ed).unwrap();
         assert_eq!(&raw_out[4..8], &bytes[4..8]);
+    }
+
+    #[test]
+    fn structural_insert_updates_riff_size() {
+        let mut ed = editor_for(&animated(), ValidityMode::Preserve);
+        let before = ed.materialize().unwrap();
+        // 6-byte EXIF payload (even): 14 bytes inserted between VP8X and ANIM.
+        insert_chunk(&mut ed, 2, b"EXIF", b"II*\0xy").unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        assert_eq!(field_u64(&ed, "webp/riff_header[0]/riff_size"), before.len() as u64 + 14 - 8);
+        assert!(out.tree.resolve_path("webp/EXIF[0]").is_some());
+    }
+
+    #[test]
+    fn structural_delete_updates_ancestors() {
+        let mut ed = editor_for(&animated(), ValidityMode::Preserve);
+        let before = ed.materialize().unwrap();
+        let PathTarget::Node(frame) = ed.tree().unwrap().resolve_path("webp/ANMF[0]/VP8L[0]").unwrap() else { panic!("frame chunk") };
+        let frame_len = ed.tree().unwrap().node(frame).unwrap().span.len;
+        delete_chunk(&mut ed, "webp/ANMF[0]/VP8L[0]").unwrap();
+        let out = reparse(&mut ed);
+        // The frame is left without a bitstream: a warning, never an error.
+        assert!(!out.issues.iter().any(|i| i.severity == Severity::Error), "{:?}", out.issues);
+        // The enclosing ANMF shrinks with its frame data; the RIFF body too.
+        assert_eq!(field_u64(&ed, "webp/ANMF[0]/chunk_size"), 44 - frame_len);
+        assert_eq!(field_u64(&ed, "webp/riff_header[0]/riff_size"), before.len() as u64 - frame_len - 8);
+    }
+
+    #[test]
+    fn payload_growth_updates_riff_size() {
+        let mut ed = editor_for(&simple_lossless(), ValidityMode::Preserve);
+        let before = ed.materialize().unwrap();
+        let PathTarget::Node(p) = ed.tree().unwrap().resolve_path("webp/VP8L[0]/data").unwrap() else { panic!("data") };
+        let old = ed.tree().unwrap().node(p).unwrap().span.len;
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/data".into(), value: FieldValue::Bytes(vec![0x2f; old as usize + 2]) }).unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        assert_eq!(field_u64(&ed, "webp/riff_header[0]/riff_size"), before.len() as u64 + 2 - 8);
+    }
+
+    #[test]
+    fn structural_duplicate_and_reorder_stay_valid() {
+        let mut ed = editor_for(&extended_still(), ValidityMode::Preserve);
+        duplicate_chunk(&mut ed, "webp/EXIF[0]").unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        assert!(out.tree.resolve_path("webp/EXIF[1]").is_some());
+        reorder_chunk(&mut ed, "webp/EXIF[1]", 3).unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
     }
 
     #[test]
