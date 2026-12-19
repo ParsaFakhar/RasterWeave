@@ -6,17 +6,27 @@
 //!   odd-size pad byte), VP8X/ANIM/ANMF/ALPH header fields, ANMF frame-data
 //!   sub-chunks, unknown chunks verbatim, trailing/truncated preservation,
 //!   ordering audits as issues (never silent repair).
-//! - Bitstream access (F044/F045), field-edit policies (F043), tolerant
-//!   decode (F046) and metadata (F047) land in later features; until then
-//!   VP8/VP8L/ICCP/EXIF/XMP payloads stay span-only and `preview` reports
-//!   the default named-unavailable outcome.
+//! - `fields` (F043): Preserve-mode ordering gates + chunk insert/delete/
+//!   dup/reorder helpers + payload-resize lowering (chunk_size rebuild +
+//!   parity pad in one transaction). Typed SetField on every container
+//!   field (incl. uint24 minus-one and bit fields) uses the generic engine.
+//! - `policy` (F043): `webp.riff_size` / `webp.chunk_size` export-time
+//!   recalculation (Preserve recalculates, Structural/Raw preserve,
+//!   Explicit writes a controlled inconsistency; D021).
+//! - Bitstream access (F044/F045), tolerant decode (F046) and metadata
+//!   (F047) land in later features; until then VP8/VP8L/ICCP/EXIF/XMP
+//!   payloads stay span-only and `preview` reports the default named
+//!   unavailable outcome.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
 
+pub mod fields;
 pub mod parse;
+pub mod policy;
 
 #[cfg(test)]
 mod fixture;
 
+pub use fields::{delete_chunk, duplicate_chunk, insert_chunk, reorder_chunk};
 pub use parse::WebpAdapter;

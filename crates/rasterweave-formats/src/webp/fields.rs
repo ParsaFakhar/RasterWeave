@@ -1,0 +1,481 @@
+//! WebP container field editing (F043; inventory W02–W07, W20–W23, W27).
+//!
+//! Typed `SetField` on every container field works through the generic
+//! engine: the integer encoder honors the field's actual span width, so
+//! the 3-byte uint24 minus-one fields (VP8X canvas, ANMF geometry/duration)
+//! and the 1-byte bit fields (VP8X flags, ALPH header, ANMF blend/dispose)
+//! need no adapter lowering. This module adds:
+//!
+//! - `validate_op`: Preserve-mode ordering gates for chunk insert/delete/
+//!   duplicate/reorder (shared `order_issues` rules; Errors refuse, warnings
+//!   never gate). The RIFF header must stay first; trailing data must stay
+//!   last. Root-child indices count the `riff_header` node as child 0.
+//! - `insert_chunk`/`delete_chunk`/`duplicate_chunk`/`reorder_chunk`:
+//!   convenience wrappers; insert builds FourCC + u32 LE size + payload +
+//!   odd-size pad byte.
+//! - Payload-resize lowering: `SetField` with a `Bytes` value on a chunk's
+//!   `data` payload node. In Preserve mode one transaction replaces the
+//!   payload, rebuilds `chunk_size`, and inserts/removes the pad byte when
+//!   parity changes; typed-header chunks (VP8X ≥ 10, ANIM ≥ 6) refuse to
+//!   shrink below their header. Structural/Raw replace only the payload —
+//!   stale sizes/pads are controlled inconsistencies, never silent repair.
+//!
+//! Dependent RIFF/chunk sizes are export-time policies (`policy.rs`, D021).
+
+use rasterweave_core::limits::Limits;
+use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
+use rasterweave_core::tree::{FieldValue, NodeKind, PathTarget, Span, StructureTree};
+use rasterweave_core::validation::{Severity, ValidityMode};
+
+use super::parse::{order_issues, parse_webp};
+
+/// Labels of root children that are container chrome, not chunks.
+const NON_CHUNK: &[&str] = &["riff_header", "trailing", "truncated"];
+
+fn is_fourcc(label: &str) -> bool {
+    label.len() == 4 && label.bytes().all(|c| (0x20..=0x7e).contains(&c))
+}
+
+fn root_labels(tree: &StructureTree) -> Vec<String> {
+    tree.node(tree.root())
+        .map(|r| r.children.iter().filter_map(|&c| tree.node(c).map(|n| n.label.clone())).collect())
+        .unwrap_or_default()
+}
+
+/// Index of `target` among root children, if it resolves to a direct child.
+fn root_child_index(tree: &StructureTree, target: &str) -> Option<usize> {
+    let PathTarget::Node(nid) = tree.resolve_path(target)? else { return None };
+    let node = tree.node(nid)?;
+    if node.parent != Some(tree.root()) {
+        return None;
+    }
+    tree.node(tree.root())?.children.iter().position(|&c| c == nid)
+}
+
+/// Validate a structural op against WebP ordering rules in `Preserve` mode.
+/// `Ok(())` means allowed (the generic engine still checks its own
+/// invariants). Non-structural ops and nested targets pass through.
+pub fn validate_op(editor: &Editor, op: &MutationOp) -> Result<(), MutationError> {
+    if editor.policies().mode != ValidityMode::Preserve {
+        return Ok(());
+    }
+    let Some(tree) = editor.tree() else { return Ok(()) };
+    let root_label = tree.node(tree.root()).map(|n| n.label.clone()).unwrap_or_default();
+    let mut labels = root_labels(tree);
+    let target_desc: String = match op {
+        MutationOp::InsertNode { parent, index, label, .. } if *parent == root_label => {
+            if *index > labels.len() || !is_fourcc(label) {
+                return Ok(()); // generic engine reports index/shape errors
+            }
+            labels.insert(*index, label.clone());
+            format!("{parent}/{label}")
+        }
+        MutationOp::DeleteNode { target } => {
+            let Some(i) = root_child_index(tree, target) else { return Ok(()) };
+            match labels[i].as_str() {
+                "riff_header" => {
+                    return Err(MutationError::OrderingViolation {
+                        target: target.clone(),
+                        rule: "the RIFF/WEBP header cannot be deleted in Preserve mode".into(),
+                    })
+                }
+                l if NON_CHUNK.contains(&l) => return Ok(()), // trailing may go
+                _ => {}
+            }
+            labels.remove(i);
+            target.clone()
+        }
+        MutationOp::DuplicateNode { target } => {
+            let Some(i) = root_child_index(tree, target) else { return Ok(()) };
+            if labels[i] == "riff_header" {
+                return Err(MutationError::OrderingViolation {
+                    target: target.clone(),
+                    rule: "the RIFF/WEBP header cannot be duplicated".into(),
+                });
+            }
+            if NON_CHUNK.contains(&labels[i].as_str()) {
+                return Ok(());
+            }
+            let dup = labels[i].clone();
+            labels.insert(i + 1, dup);
+            target.clone()
+        }
+        MutationOp::ReorderNode { target, to } => {
+            let Some(i) = root_child_index(tree, target) else { return Ok(()) };
+            if NON_CHUNK.contains(&labels[i].as_str()) {
+                return Err(MutationError::OrderingViolation {
+                    target: target.clone(),
+                    rule: "the RIFF header must stay first and trailing data must stay last".into(),
+                });
+            }
+            if *to >= labels.len() {
+                return Ok(()); // generic engine reports the index error
+            }
+            let moved = labels.remove(i);
+            labels.insert(*to, moved);
+            target.clone()
+        }
+        _ => return Ok(()),
+    };
+    let types: Vec<String> = labels.into_iter().filter(|l| is_fourcc(l)).collect();
+    if let Some(violation) = order_issues(&types).into_iter().find(|i| i.severity == Severity::Error) {
+        return Err(MutationError::OrderingViolation { target: target_desc, rule: violation.message });
+    }
+    Ok(())
+}
+
+/// Insert a well-formed chunk at root-child `index` (child 0 is the
+/// `riff_header` node; chunk *k* sits at child *k+1* in an intact file).
+/// Builds FourCC + u32 LE size + payload + zero pad when the payload is odd.
+/// The declared RIFF size is an export-time policy (`webp.riff_size`).
+pub fn insert_chunk(editor: &mut Editor, index: usize, fourcc: &[u8; 4], payload: &[u8]) -> Result<OpOutcome, MutationError> {
+    let size = u32::try_from(payload.len()).map_err(|_| MutationError::ValueOutOfRange {
+        target: "webp/insert_chunk".into(),
+        value: payload.len() as u64,
+        max: u64::from(u32::MAX),
+    })?;
+    let mut bytes = fourcc.to_vec();
+    bytes.extend_from_slice(&size.to_le_bytes());
+    bytes.extend_from_slice(payload);
+    if payload.len() % 2 == 1 {
+        bytes.push(0);
+    }
+    let label = String::from_utf8_lossy(fourcc).into_owned();
+    let parent = editor.tree().and_then(|t| t.node(t.root()).map(|n| n.label.clone())).unwrap_or_else(|| "webp".into());
+    let op = MutationOp::InsertNode { parent, index, label, bytes };
+    validate_op(editor, &op)?;
+    editor.apply(&op)
+}
+
+/// Delete a chunk's bytes (node collapses; re-parse to refresh).
+pub fn delete_chunk(editor: &mut Editor, target: &str) -> Result<OpOutcome, MutationError> {
+    let op = MutationOp::DeleteNode { target: target.into() };
+    validate_op(editor, &op)?;
+    editor.apply(&op)
+}
+
+/// Duplicate a chunk immediately after itself.
+pub fn duplicate_chunk(editor: &mut Editor, target: &str) -> Result<OpOutcome, MutationError> {
+    let op = MutationOp::DuplicateNode { target: target.into() };
+    validate_op(editor, &op)?;
+    editor.apply(&op)
+}
+
+/// Move a chunk to root-child index `to`.
+pub fn reorder_chunk(editor: &mut Editor, target: &str, to: usize) -> Result<OpOutcome, MutationError> {
+    let op = MutationOp::ReorderNode { target: target.into(), to };
+    validate_op(editor, &op)?;
+    editor.apply(&op)
+}
+
+/// Re-parse after byte-level edits and install fresh spans (D015).
+fn resync(editor: &mut Editor) -> Result<(), MutationError> {
+    let fresh = editor.materialize()?;
+    let parsed = parse_webp(&fresh, &Limits::default());
+    editor.set_tree(parsed.tree);
+    Ok(())
+}
+
+/// Minimum payload size a chunk must keep in Preserve mode so its typed
+/// header fields stay inside the payload. ALPH's `data` node excludes the
+/// 1-byte header; ANMF frame data excludes the 16-byte frame header.
+fn preserve_min_payload(chunk_label: &str) -> u64 {
+    match chunk_label {
+        "VP8X" => 10,
+        "ANIM" => 6,
+        _ => 0,
+    }
+}
+
+/// Lower `SetField{Bytes}` on a chunk `data` payload node. `Ok(None)` =
+/// not a payload edit; the caller continues with normal dispatch.
+fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option<OpOutcome>, MutationError> {
+    let Some(tree) = editor.tree() else { return Ok(None) };
+    let Some(PathTarget::Node(nid)) = tree.resolve_path(target) else { return Ok(None) };
+    let Some(node) = tree.node(nid) else { return Ok(None) };
+    if node.kind != NodeKind::Payload || node.label != "data" {
+        return Ok(None);
+    }
+    let Some(pid) = node.parent else { return Ok(None) };
+    let Some(chunk) = tree.node(pid) else { return Ok(None) };
+    if chunk.kind != NodeKind::Structure || chunk.flags.malformed {
+        return Ok(None);
+    }
+    let Some(ci) = chunk.fields.iter().position(|f| f.name == "chunk_size") else { return Ok(None) };
+    let Some(size_path) = tree.field_path(pid, ci) else { return Ok(None) };
+    let payload = node.span;
+    let pad_present = chunk.fields.iter().any(|f| f.name == "pad");
+    let new_len = data.len() as u64;
+    // The data node may exclude a typed header prefix (ALPH: 1 byte).
+    // chunk_size covers the WHOLE chunk payload, prefix included.
+    let chunk_payload_len = chunk.span.len.checked_sub(8 + u64::from(pad_present))
+        .ok_or(MutationError::Overflow { what: "webp chunk payload length" })?;
+    let prefix = chunk_payload_len.checked_sub(payload.len)
+        .ok_or(MutationError::Overflow { what: "webp payload prefix" })?;
+    let new_total = new_len.checked_add(prefix).ok_or(MutationError::Overflow { what: "webp new payload length" })?;
+
+    if editor.policies().mode != ValidityMode::Preserve {
+        // Structural/Raw: replace only the payload bytes; stale chunk_size
+        // and pad are controlled inconsistencies, reported by validation.
+        let out = editor.apply(&MutationOp::RawReplace { range: payload, bytes: data.to_vec() })?;
+        resync(editor)?;
+        return Ok(Some(out));
+    }
+
+    if new_total < preserve_min_payload(&chunk.label) {
+        return Err(MutationError::UnsupportedValue {
+            target: target.into(),
+            what: "payload would shrink below the chunk's typed header in Preserve mode",
+        });
+    }
+    let size32 = u32::try_from(new_total).map_err(|_| MutationError::ValueOutOfRange {
+        target: target.into(),
+        value: new_total,
+        max: u64::from(u32::MAX),
+    })?;
+    // One transaction: payload replace, chunk_size rebuild, parity pad.
+    // The pad position is computed in POST-replace coordinates; chunk_size
+    // lies before the payload so its span is unaffected by the shift.
+    let pad_at = payload.start.checked_add(new_len).ok_or(MutationError::Overflow { what: "webp pad position" })?;
+    let mut ops = vec![
+        MutationOp::RawReplace { range: payload, bytes: data.to_vec() },
+        MutationOp::SetField { target: size_path, value: FieldValue::U32(size32) },
+    ];
+    let want_pad = new_total % 2 == 1;
+    if want_pad && !pad_present {
+        ops.push(MutationOp::RawInsert { at: pad_at, bytes: vec![0] });
+    } else if !want_pad && pad_present {
+        ops.push(MutationOp::RawDelete { range: Span::new(pad_at, 1) });
+    }
+    let mut outcomes = editor.apply_many(&ops)?;
+    let out = outcomes.pop().ok_or(MutationError::UnsupportedValue { target: "webp".into(), what: "no payload ops applied" })?;
+    resync(editor)?;
+    Ok(Some(out))
+}
+
+/// The adapter hook (F043): payload-resize lowering first, then ordering
+/// validation; everything else is left to the generic engine (`Ok(None)`).
+pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
+    if let MutationOp::SetField { target, value: FieldValue::Bytes(data) } = op {
+        if let Some(out) = payload_edit(editor, target, data)? {
+            return Ok(Some(out));
+        }
+    }
+    validate_op(editor, op)?;
+    Ok(None)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::webp::fixture::{animated, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8l_data, with_unknown_and_trailing};
+    use crate::webp::parse::WebpAdapter;
+    use rasterweave_core::adapter::FormatAdapter;
+    use rasterweave_core::validation::{RecalcPolicy, ValidationStatus};
+    use std::sync::Arc;
+
+    fn editor_for(bytes: &[u8], mode: ValidityMode) -> Editor {
+        let parsed = parse_webp(bytes, &Limits::default());
+        let mut ed = Editor::new(Arc::from(bytes.to_vec())).with_tree(parsed.tree);
+        ed.set_mode(mode);
+        ed
+    }
+
+    /// Dispatch through the adapter exactly like the CLI does.
+    fn apply(ed: &mut Editor, op: &MutationOp) -> Result<OpOutcome, MutationError> {
+        match WebpAdapter.apply(ed, op)? {
+            Some(o) => Ok(o),
+            None => ed.apply(op),
+        }
+    }
+
+    fn reparse(ed: &mut Editor) -> rasterweave_core::adapter::ParseOutcome {
+        let bytes = ed.materialize().unwrap();
+        let out = parse_webp(&bytes, &Limits::default());
+        ed.set_tree(out.tree.clone());
+        out
+    }
+
+    fn field_u64(ed: &Editor, path: &str) -> u64 {
+        let tree = ed.tree().unwrap();
+        let PathTarget::Field(n, fi) = tree.resolve_path(path).unwrap() else { panic!("field {path}") };
+        tree.node(n).unwrap().fields[fi].value.as_u64().unwrap()
+    }
+
+    #[test]
+    fn typed_set_uint24_canvas() {
+        let mut ed = editor_for(&extended_still(), ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8X[0]/canvas_width_minus_one".into(), value: FieldValue::U32(300) }).unwrap();
+        let bytes = ed.materialize().unwrap();
+        assert_eq!(&bytes[24..27], &300u32.to_le_bytes()[..3]);
+        let out = reparse(&mut ed);
+        assert_eq!(field_u64(&ed, "webp/VP8X[0]/canvas_width_minus_one"), 300);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+    }
+
+    #[test]
+    fn typed_set_bits_u16_and_anmf_uint24() {
+        let mut ed = editor_for(&animated(), ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/ANIM[0]/loop_count".into(), value: FieldValue::U16(5) }).unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/ANMF[1]/duration".into(), value: FieldValue::U32(250) }).unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8X[0]/alpha".into(), value: FieldValue::Bits { raw: 1, width: 1 } }).unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(field_u64(&ed, "webp/ANIM[0]/loop_count"), 5);
+        assert_eq!(field_u64(&ed, "webp/ANMF[1]/duration"), 250);
+        assert_eq!(field_u64(&ed, "webp/VP8X[0]/alpha"), 1);
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+    }
+
+    #[test]
+    fn uint24_out_of_range_is_explicit() {
+        let mut ed = editor_for(&extended_still(), ValidityMode::Preserve);
+        let err = apply(&mut ed, &MutationOp::SetField { target: "webp/VP8X[0]/canvas_width_minus_one".into(), value: FieldValue::U32(1 << 24) }).unwrap_err();
+        assert!(matches!(err, MutationError::ValueOutOfRange { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn insert_chunk_builds_size_and_pad() {
+        let mut ed = editor_for(&simple_lossless(), ValidityMode::Preserve);
+        insert_chunk(&mut ed, 2, b"EXIF", b"II*\0exif").unwrap();
+        // Odd payload gets a pad byte; declared RIFF size is export policy.
+        insert_chunk(&mut ed, 3, b"JUNK", &[1, 2, 3]).unwrap();
+        let bytes = WebpAdapter.serialize(&ed).unwrap();
+        let out = parse_webp(&bytes, &Limits::default());
+        // Unknown chunks are flagged, not issues (F042): no trailing here.
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        assert!(out.tree.resolve_path("webp/EXIF[0]").is_some());
+        let PathTarget::Node(j) = out.tree.resolve_path("webp/JUNK[0]").unwrap() else { panic!("JUNK") };
+        assert!(out.tree.node(j).unwrap().flags.unknown);
+        assert!(out.tree.node(j).unwrap().fields.iter().any(|f| f.name == "pad"));
+        assert_eq!(bytes.len(), simple_lossless().len() + 8 + 8 + 8 + 3 + 1);
+    }
+
+    #[test]
+    fn preserve_ordering_gates() {
+        let mut ed = editor_for(&simple_lossy(), ValidityMode::Preserve);
+        // Second bitstream type at top level: refused.
+        let err = insert_chunk(&mut ed, 2, b"VP8L", &vp8l_data()).unwrap_err();
+        assert!(matches!(err, MutationError::OrderingViolation { .. }), "{err:?}");
+        // VP8X before the bitstream is legal.
+        insert_chunk(&mut ed, 1, b"VP8X", &[0b0001_0000, 0, 0, 0, 1, 0, 0, 1, 0, 0]).unwrap();
+        let mut ed = editor_for(&animated(), ValidityMode::Preserve);
+        assert!(matches!(duplicate_chunk(&mut ed, "webp/ANIM[0]").unwrap_err(), MutationError::OrderingViolation { .. }));
+        let mut ed = editor_for(&extended_still(), ValidityMode::Preserve);
+        assert!(matches!(reorder_chunk(&mut ed, "webp/VP8X[0]", 3).unwrap_err(), MutationError::OrderingViolation { .. }));
+        assert!(matches!(delete_chunk(&mut ed, "webp/riff_header[0]").unwrap_err(), MutationError::OrderingViolation { .. }));
+        // Deleting metadata is fine.
+        delete_chunk(&mut ed, "webp/EXIF[0]").unwrap();
+    }
+
+    #[test]
+    fn raw_mode_bypasses_gate_but_reports() {
+        let mut ed = editor_for(&simple_lossy(), ValidityMode::Raw);
+        insert_chunk(&mut ed, 2, b"VP8L", &vp8l_data()).unwrap();
+        // With the stale declared size the new chunk lands in trailing;
+        // recalc riff_size (per-class override) so the walk sees both.
+        ed.policies_mut().set("webp.riff_size", RecalcPolicy::Recalculate);
+        let bytes = WebpAdapter.serialize(&ed).unwrap();
+        let out = parse_webp(&bytes, &Limits::default());
+        assert!(out.issues.iter().any(|i| i.code == "webp.order" && i.severity == Severity::Error));
+    }
+
+    #[test]
+    fn payload_resize_even_to_odd_adds_pad() {
+        let mut ed = editor_for(&simple_lossless(), ValidityMode::Preserve);
+        let before = ed.materialize().unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/data".into(), value: FieldValue::Bytes(vec![0x2f, 1, 0, 0, 0, 0x88, 0x88]) }).unwrap();
+        let out = reparse(&mut ed);
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/chunk_size"), 7);
+        let PathTarget::Node(n) = out.tree.resolve_path("webp/VP8L[0]").unwrap() else { panic!("chunk") };
+        assert!(out.tree.node(n).unwrap().fields.iter().any(|f| f.name == "pad"));
+        // 8 payload bytes -> 7 + 1 pad: total length and RIFF size unchanged.
+        assert_eq!(ed.materialize().unwrap().len(), before.len());
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+    }
+
+    #[test]
+    fn payload_resize_odd_to_even_removes_pad_and_recalcs_riff() {
+        let mut ed = editor_for(&extended_still(), ValidityMode::Preserve);
+        // ALPH payload = 1 header byte + 4 data bytes (odd, pad present).
+        apply(&mut ed, &MutationOp::SetField { target: "webp/ALPH[0]/data".into(), value: FieldValue::Bytes(vec![0x11, 0x22, 0x33]) }).unwrap();
+        assert_eq!(field_u64(&ed, "webp/ALPH[0]/chunk_size"), 4);
+        let out = reparse(&mut ed);
+        // Declared RIFF size is stale until the export policy runs.
+        assert!(out.issues.iter().any(|i| i.code == "webp.riff_size"));
+        let bytes = WebpAdapter.serialize(&ed).unwrap();
+        let out2 = parse_webp(&bytes, &Limits::default());
+        assert_eq!(out2.status(), ValidationStatus::Valid, "{:?}", out2.issues);
+        let PathTarget::Node(n) = out2.tree.resolve_path("webp/ALPH[0]").unwrap() else { panic!("ALPH") };
+        assert!(!out2.tree.node(n).unwrap().fields.iter().any(|f| f.name == "pad"));
+    }
+
+    #[test]
+    fn payload_resize_structural_keeps_stale_size_and_pad() {
+        let mut ed = editor_for(&extended_still(), ValidityMode::Structural);
+        let before = ed.materialize().unwrap();
+        apply(&mut ed, &MutationOp::SetField { target: "webp/ALPH[0]/data".into(), value: FieldValue::Bytes(vec![0x11, 0x22, 0x33]) }).unwrap();
+        let after = ed.materialize().unwrap();
+        assert_eq!(after.len(), before.len() - 1); // payload shrinks; pad stays
+        // chunk_size field bytes (offset 34..38) untouched: still 5.
+        assert_eq!(u32::from_le_bytes(after[34..38].try_into().unwrap()), 5);
+        // Export in Structural mode applies no fixups.
+        assert_eq!(WebpAdapter.serialize(&ed).unwrap(), after);
+    }
+
+    #[test]
+    fn vp8x_payload_cannot_shrink_below_header_in_preserve() {
+        let mut ed = editor_for(&extended_still(), ValidityMode::Preserve);
+        let err = apply(&mut ed, &MutationOp::SetField { target: "webp/VP8X[0]/data".into(), value: FieldValue::Bytes(vec![0; 5]) }).unwrap_err();
+        assert!(matches!(err, MutationError::UnsupportedValue { .. }), "{err:?}");
+        // Structural allows the controlled inconsistency.
+        let mut ed = editor_for(&extended_still(), ValidityMode::Structural);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8X[0]/data".into(), value: FieldValue::Bytes(vec![0; 5]) }).unwrap();
+    }
+
+    #[test]
+    fn export_policies_recalc_explicit_and_trailing() {
+        // Preserve recalc keeps trailing bytes OUTSIDE the declared body.
+        let bytes = with_unknown_and_trailing();
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        let out = WebpAdapter.serialize(&ed).unwrap();
+        assert_eq!(out, bytes); // already consistent: recalc writes same values
+        // Explicit riff_size writes exactly the requested value.
+        ed.policies_mut().set("webp.riff_size", RecalcPolicy::Explicit(999));
+        let out = WebpAdapter.serialize(&ed).unwrap();
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 999);
+        // Raw default: nothing is recalculated even when stale.
+        let mut ed = editor_for(&bytes, ValidityMode::Raw);
+        apply(&mut ed, &MutationOp::RawInsert { at: 12, bytes: vec![0; 4] }).unwrap();
+        let raw_out = WebpAdapter.serialize(&ed).unwrap();
+        assert_eq!(&raw_out[4..8], &bytes[4..8]);
+    }
+
+    #[test]
+    fn unmodified_preserve_roundtrip_is_byte_identical() {
+        for bytes in [simple_lossy(), simple_lossless(), extended_still(), animated(), with_unknown_and_trailing()] {
+            let ed = editor_for(&bytes, ValidityMode::Preserve);
+            assert_eq!(WebpAdapter.serialize(&ed).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn anmf_frame_data_order_audits() {
+        // ALPH after the bitstream inside a frame: error, bytes preserved.
+        let mut fd = chunk(b"VP8L", &vp8l_data());
+        fd.extend(chunk(b"ALPH", &[0, 1, 2]));
+        let frame = super::super::fixture::anmf(0, 0, 2, 2, 40, 0, &fd);
+        let bytes = riff(&chunk(b"ANMF", &frame));
+        let out = parse_webp(&bytes, &Limits::default());
+        assert!(out.issues.iter().any(|i| i.code == "webp.order" && i.message.contains("ALPH must precede")));
+        // Two bitstreams in one frame: error.
+        let mut fd = chunk(b"VP8L", &vp8l_data());
+        fd.extend(chunk(b"VP8 ", &crate::webp::fixture::vp8_data()));
+        let frame = super::super::fixture::anmf(0, 0, 2, 2, 40, 0, &fd);
+        let out = parse_webp(&riff(&chunk(b"ANMF", &frame)), &Limits::default());
+        assert!(out.issues.iter().any(|i| i.message.contains("more than one bitstream")));
+    }
+}

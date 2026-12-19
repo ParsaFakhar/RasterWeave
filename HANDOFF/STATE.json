@@ -1,8 +1,8 @@
 {
- "run": 20,
+ "run": 21,
  "phase": "IMPLEMENTATION",
- "current_feature": "F042",
- "next_action": "F042 IN_PROGRESS (run 20): webp RIFF container parser. Next: read adapter trait/registry/TreeBuilder patterns + TASK.md WebP requirements + RIFF container spec; create formats/src/webp/{mod.rs,parse.rs} (sniff, total parse: RIFF size/WEBP fourcc/chunk walk with pad+trailing+truncated verbatim, chunk header fields; serialize = materialize, policies land F043; preview = named unsupported until F046); register; fixture round-trip tests; ONE gate; records D043 + TEST_PLAN + FORMAT_MATRIX + INVENTORY/webp.md + STATE; commit.",
+ "current_feature": "F043",
+ "next_action": "F043 IN_PROGRESS (run 21): webp container field editing. Design settled from bmp/png/jpeg patterns: (1) generic SetField already encodes uint24 (span-width integer encoding) + bits — verify with tests; (2) webp/fields.rs: validate_op ordering gate (Preserve only; reuse parse order rules as Errors: VP8X first/unique, no VP8+VP8L mix, ANMF vs top-level bitstream, ANIM unique) + insert_chunk/delete/dup/reorder helpers (insert builds FourCC+u32LE size+payload+pad; root child 0 = riff_header) + SetField Bytes on a chunk Payload data node lowered to a Preserve transaction (RawReplace + chunk_size set + pad insert/remove on parity change); (3) webp/policy.rs: webp.riff_size (Recalculate = last non-trailing root child end - 8, trailing excluded) + webp.chunk_size (Recalculate = span.len - 8 - pad) export fixups, Explicit writes exact; (4) nested ANMF frame-data order audit in parse.rs; tests; ONE gate; records D045 + TEST_PLAN + FORMAT_MATRIX + INVENTORY/webp.md + STATE; commit.",
  "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
  "features": [
   {
@@ -518,8 +518,8 @@
   {
    "id": "F042",
    "name": "webp: RIFF container parser round-trip",
-   "status": "IN_PROGRESS",
-   "passes": false,
+   "status": "DONE",
+   "passes": true,
    "priority": 42,
    "tier": 2,
    "depends_on": [
@@ -530,7 +530,7 @@
   {
    "id": "F043",
    "name": "webp: container field editing",
-   "status": "TODO",
+   "status": "IN_PROGRESS",
    "passes": false,
    "priority": 43,
    "tier": 2,

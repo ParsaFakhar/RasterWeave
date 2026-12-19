@@ -9,8 +9,9 @@
 //! stay span-only until F044/F045; ANMF frame data is walked as nested
 //! padded chunks (one level — frames never contain frames).
 
-use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, Sniff};
+use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, SerializeError, Sniff};
 use rasterweave_core::limits::{to_usize, LimitError, Limits};
+use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
 use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, Span, TreeBuilder};
 use rasterweave_core::validation::{Issue, Severity};
 
@@ -43,10 +44,23 @@ impl FormatAdapter for WebpAdapter {
         parse_webp(bytes, limits)
     }
 
-    // serialize: default pure materialization (riff/chunk-size recalc
-    // policies land with F043). apply: default generic-engine dispatch
-    // (Preserve ordering gates land with F043). preview: default named
-    // unavailable until the tolerant decoder (F046).
+    /// F043: Preserve-mode ordering gates + payload-resize lowering; every
+    /// other op (incl. typed SetField on all container fields — the generic
+    /// integer encoder honors the 3-byte uint24 spans) goes to the engine.
+    fn apply(&self, editor: &mut Editor, op: &MutationOp) -> Result<Option<OpOutcome>, MutationError> {
+        super::fields::apply_hook(editor, op)
+    }
+
+    /// Export with requested `webp.riff_size` / `webp.chunk_size` fixups
+    /// (F043). Fixups touch only the materialized copy (D021).
+    fn serialize(&self, editor: &Editor) -> Result<Vec<u8>, SerializeError> {
+        let mut bytes = editor.materialize()?;
+        let Some(tree) = editor.tree() else { return Ok(bytes) };
+        super::policy::apply_policies(&mut bytes, tree, editor.policies())?;
+        Ok(bytes)
+    }
+
+    // preview: default named unavailable until the tolerant decoder (F046).
 }
 
 fn u32_le(bytes: &[u8], at: u64) -> Option<u32> {
@@ -124,7 +138,7 @@ pub fn parse_webp(bytes: &[u8], limits: &Limits) -> ParseOutcome {
 
     // --- Chunk walk (W03–W05, W27) ---
     let order = walk_chunks(&mut b, root, bytes, 12, walk_end, limits, &mut issues, &mut node_count, false);
-    audit_order(&order, &mut issues);
+    issues.extend(order_issues(&order));
 
     // --- Trailing data after the declared body (verbatim) ---
     if walk_end < file_len {
@@ -228,7 +242,7 @@ fn walk_chunks(
                 anmf_fields(b, node, bytes, data_start, issues);
                 if !nested {
                     let sub = walk_chunks(b, node, bytes, data_start + 16, payload_end, limits, issues, node_count, true);
-                    let _ = sub; // frame-data ordering audits arrive with F043
+                    issues.extend(frame_order_issues(&sub));
                 } else if let Ok(d) = b.add_node(node, NodeKind::Payload, "data", Span::new(data_start + 16, size - 16), NodeFlags::default()) {
                     let _ = d;
                     *node_count += 1;
@@ -319,8 +333,10 @@ fn anmf_fields(b: &mut TreeBuilder, node: NodeId, bytes: &[u8], at: u64, issues:
 
 /// Top-level ordering audits (spec: reconstruction chunks MUST appear in
 /// VP8X, ICCP, ANIM, image-data order; metadata/unknown MAY be anywhere).
-/// Preserve-mode edit gating arrives with F043; here they are reports.
-fn audit_order(order: &[String], issues: &mut Vec<Issue>) {
+/// Shared by the parse (reports) and the F043 Preserve-mode edit gate
+/// (Errors refuse the op; warnings never gate).
+pub(crate) fn order_issues(order: &[String]) -> Vec<Issue> {
+    let mut issues = Vec::new();
     let has = |t: &str| order.iter().any(|o| o == t);
     let count = |t: &str| order.iter().filter(|o| *o == t).count();
     if has("VP8X") {
@@ -357,6 +373,30 @@ fn audit_order(order: &[String], issues: &mut Vec<Issue>) {
     if !has("VP8 ") && !has("VP8L") && !has("ANMF") {
         issues.push(Issue::new(Severity::Warning, "webp.order", "no image data (VP8/VP8L/ANMF) found"));
     }
+    issues
+}
+
+/// ANMF frame-data ordering (F043): optional ALPH first, then exactly one
+/// VP8/VP8L bitstream. Unknown chunks may appear anywhere.
+fn frame_order_issues(order: &[String]) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let count = |t: &str| order.iter().filter(|o| *o == t).count();
+    let streams = count("VP8 ") + count("VP8L");
+    if streams > 1 {
+        issues.push(Issue::new(Severity::Error, "webp.order", "more than one bitstream chunk in ANMF frame data"));
+    }
+    if streams == 0 {
+        issues.push(Issue::new(Severity::Warning, "webp.order", "ANMF frame has no VP8/VP8L bitstream"));
+    }
+    if let (Some(alph), Some(first_stream)) = (
+        order.iter().position(|o| o == "ALPH"),
+        order.iter().position(|o| o == "VP8 " || o == "VP8L"),
+    ) {
+        if alph > first_stream {
+            issues.push(Issue::new(Severity::Error, "webp.order", "ALPH must precede the bitstream in ANMF frame data"));
+        }
+    }
+    issues
 }
 
 fn finish(b: TreeBuilder, issues: Vec<Issue>) -> ParseOutcome {
@@ -382,7 +422,7 @@ fn verbatim_tree(len: u64, kind: NodeKind, label: &str, flags: NodeFlags) -> ras
 mod tests {
     use super::*;
     use crate::webp::fixture::{
-        anim, anmf, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8_data, vp8l_data,
+        anmf, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8_data, vp8l_data,
         vp8x, with_unknown_and_trailing, animated,
     };
     use rasterweave_core::ops::Editor;

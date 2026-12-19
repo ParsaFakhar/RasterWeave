@@ -1,8 +1,8 @@
 # MUTATION_INVENTORY — index
 
-Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈︈︈︈︈︈︈︈︈︈︈ `core.md` = format-independent).
-Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪‪‪‪‪‪ never replace entries.‎‎‎‎‎‎‎
-Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠⁠⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈︈︈︈︈︈︈︈︈︈︈ No product code exists yet.︇︇︇︇︇︇︇︇︇︇︇︇︇
+Details live in `INVENTORY/<format>.md` shards (one per format;︈︈︈︈︈︈︈︈︈︈︈︈︈︈ `core.md` = format-independent).
+Statuses: IMPLEMENTED / PARTIAL / UNIMPLEMENTED / NOT APPLICABLE. New discoveries are appended,‪‪‪‪‪‪‪‪ never replace entries.‎‎‎‎‎‎‎‎
+Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠⁠⁠⁠⁠ all UNIMPLEMENTED except 3 NOT APPLICABLE.︈︈︈︈︈︈︈︈︈︈︈︈︈︈ No product code exists yet.︇︇︇︇︇︇︇︇︇︇︇︇︇︇
 
 ## Categories (TASK.md 3.2)
 
@@ -48,6 +48,7 @@ Run 1 (2026-12-11): architecture phase — 430 entries tracked,⁠⁠⁠⁠⁠�
 | [jp2](INVENTORY/jp2.md) | 0 | 0 | 26 | 0 | 26 |
 | [jbig2](INVENTORY/jbig2.md) | 0 | 0 | 24 | 0 | 24 |
 | [extras](INVENTORY/extras.md) (TGA/PNM/QOI/HDR/PSD/DDS/EXR) | 0 | 0 | 32 | 0 | 32 |
-| **Total** | **143** | **18** | **273** | **3** | **437** |
+| **Total** | **147** | **31** | **256** | **3** | **437** |
 
 Feature mapping: STATE.json F002–F089 (89 features; 3 optional: F080 EXR, F088 proptest, F089 differential).
+
