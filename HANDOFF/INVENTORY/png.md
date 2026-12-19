@@ -1,8 +1,8 @@
 # INVENTORY — PNG (incl. APNG, PNG Third Edition)
 
 Code: `png/{parse,fields,chunks,ancillary,zlib,idat,decode,pixels,filters,apng,export}.rs` (F014–F023 done).
-Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉︉︉︉︉︉︉︉︉︉︉︉ zlib RFC 1950,⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡ deflate RFC 1951.︎︎︎︎︎︎︎︎︎︎︎︎︎︎
-Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎‎‎‎
+Spec: W3C PNG Third Edition (S06/S07) — includes APNG + HDR chunks;︉︉︉︉︉︉︉︉︉︉︉︉︉︉︉ zlib RFC 1950,⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡⁡ deflate RFC 1951.︎︎︎︎︎︎︎︎︎︎︎︎︎︎︎
+Ops legend: I R S N D U O L B T V X (see core.md). Status at Run 1: UNIMPLEMENTED unless noted.‎‎‎‎‎‎‎‎‎‎‎‎‎‎‎
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

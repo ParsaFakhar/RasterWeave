@@ -1,8 +1,8 @@
 {
-  "run": 23,
+  "run": 25,
   "phase": "IMPLEMENTATION",
-  "current_feature": "F044",
-  "next_action": "F044 IN_PROGRESS (run 23): implement webp/vp8l.rs — LSB-first bit reader (own, NOT core BitReader D034), walk VP8L payload: signature 0x2F + 3 version bits, 14-bit dims minus-one, alpha_is_used, transform list (predictor/cross-color/subtract-green/color-indexing incl. transform bits) to end marker, color-cache flag+bits, five prefix codes of meta Huffman group (simple vs normal), LZ77 stream opaque span. Issues webp.vp8l.* never repair; safe field edits dims/alpha/version only. Fixture vp8l_data() real headers; truncation cuts byte-preserving; ONE gate; records D047 + TEST_PLAN Run 23 + FORMAT_MATRIX + INVENTORY W13-W19 + STATE; commit.",
+  "current_feature": "F045",
+  "next_action": "F045 IN_PROGRESS (run 25): implement webp/vp8.rs \u2014 VP8 frame tag + keyframe header + bool-decoded partition-0 frame header (segment/filter/quant) + partition layout; opaque partition spans; Preserve gates + dims lowering; BoolWriter fixture; tests; ONE gate; records D048.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -542,8 +542,8 @@
     {
       "id": "F044",
       "name": "webp: VP8L bitstream structural access",
-      "status": "IN_PROGRESS",
-      "passes": false,
+      "status": "DONE",
+      "passes": true,
       "priority": 44,
       "tier": 2,
       "depends_on": [
@@ -554,7 +554,7 @@
     {
       "id": "F045",
       "name": "webp: VP8 lossy bitstream access",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 45,
       "tier": 2,

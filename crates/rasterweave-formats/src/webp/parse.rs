@@ -459,11 +459,13 @@ mod tests {
 
     #[test]
     fn roundtrip_simple_formats_valid() {
-        for bytes in [simple_lossy(), simple_lossless()] {
-            let out = roundtrip(&bytes);
-            assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
-            assert_eq!(out.tree.node_count(), 4); // root + header + chunk + data
-        }
+        let out = roundtrip(&simple_lossy());
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        assert_eq!(out.tree.node_count(), 4); // root + header + chunk + data
+        let out = roundtrip(&simple_lossless());
+        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        // F044: the VP8L payload gains huffman[0] + lz77 beside the opaque data node.
+        assert_eq!(out.tree.node_count(), 6); // root + header + VP8L + huffman + lz77 + data
     }
 
     #[test]

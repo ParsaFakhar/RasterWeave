@@ -26,7 +26,9 @@
 //! single-byte only); `alpha_is_used`/`version` use the generic encoder.
 //! Preserve mode refuses every other VP8L bitstream field edit (signature
 //! must stay 0x2F, version 0; transform/Huffman/cache rewriting is not
-//! structurally safe). `lz77` tail resizes reuse the payload lowering.
+//! structurally safe). `lz77` tail resizes reuse the payload lowering; when
+//! the tail's first byte is shared with the prologue (start_bit % 8 != 0),
+//! Preserve merges it with a masked Bits op instead of clobbering it.
 //!
 //! Dependent RIFF/chunk sizes are export-time policies (`policy.rs`, D021).
 
@@ -385,10 +387,36 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
     // The pad position is computed in POST-replace coordinates; chunk_size
     // lies before the payload so its span is unaffected by the shift.
     let pad_at = payload.start.checked_add(new_len).ok_or(MutationError::Overflow { what: "webp pad position" })?;
-    let mut ops = vec![
-        MutationOp::RawReplace { range: payload, bytes: data.to_vec() },
-        MutationOp::SetField { target: size_path, value: FieldValue::U32(size32) },
-    ];
+    // F044 (D047): the byte-rounded `lz77` span can SHARE its first byte
+    // with the transform/Huffman prologue (start_bit % 8 != 0). Preserve
+    // keeps the prologue's low bits: a masked Bits op writes the first
+    // byte, and only the remaining bytes are replaced wholesale.
+    let shared_bits = if node.label == "lz77" {
+        let start_bit = node.fields.iter().find(|f| f.name == "start_bit")
+            .and_then(|f| match &f.value { FieldValue::U64(v) => Some(*v), _ => None })
+            .unwrap_or(0);
+        (start_bit % 8) as u32
+    } else {
+        0
+    };
+    let mut ops = Vec::new();
+    if shared_bits != 0 {
+        if data.is_empty() {
+            return Err(MutationError::UnsupportedValue {
+                target: target.into(),
+                what: "lz77 tail shares its first byte with the bitstream prologue; it cannot be removed entirely in Preserve mode",
+            });
+        }
+        let rest_start = payload.start.checked_add(1).ok_or(MutationError::Overflow { what: "webp lz77 tail start" })?;
+        let rest_len = payload.len.checked_sub(1).ok_or(MutationError::Overflow { what: "webp lz77 tail length" })?;
+        ops.push(MutationOp::Bits { at: payload.start, mask: !((1u8 << shared_bits) - 1), value: data[0] });
+        if rest_len > 0 || data.len() > 1 {
+            ops.push(MutationOp::RawReplace { range: Span::new(rest_start, rest_len), bytes: data[1..].to_vec() });
+        }
+    } else {
+        ops.push(MutationOp::RawReplace { range: payload, bytes: data.to_vec() });
+    }
+    ops.push(MutationOp::SetField { target: size_path, value: FieldValue::U32(size32) });
     let want_pad = new_total % 2 == 1;
     if want_pad && !pad_present {
         ops.push(MutationOp::RawInsert { at: pad_at, bytes: vec![0] });
@@ -641,7 +669,10 @@ mod tests {
         assert!(out.tree.node(n).unwrap().fields.iter().any(|f| f.name == "pad"));
         // 8 payload bytes -> 7 + 1 pad: total length and RIFF size unchanged.
         assert_eq!(ed.materialize().unwrap().len(), before.len());
-        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        // F044: the arbitrary 7-byte payload is not a valid VP8L stream (a
+        // complete one needs >= 8 bytes); container mechanics are the subject,
+        // so only webp.vp8l.* errors are tolerated here (D047).
+        assert!(out.issues.iter().all(|i| i.severity != Severity::Error || i.code.starts_with("webp.vp8l.")), "{:?}", out.issues);
     }
 
     #[test]
@@ -737,7 +768,9 @@ mod tests {
         let old = ed.tree().unwrap().node(p).unwrap().span.len;
         apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/data".into(), value: FieldValue::Bytes(vec![0x2f; old as usize + 2]) }).unwrap();
         let out = reparse(&mut ed);
-        assert_eq!(out.status(), ValidationStatus::Valid, "{:?}", out.issues);
+        // F044: vec![0x2f; n] is not a valid bitstream; the RIFF-size update
+        // is this test's subject, so only webp.vp8l.* errors are tolerated (D047).
+        assert!(out.issues.iter().all(|i| i.severity != Severity::Error || i.code.starts_with("webp.vp8l.")), "{:?}", out.issues);
         assert_eq!(field_u64(&ed, "webp/riff_header[0]/riff_size"), before.len() as u64 + 2 - 8);
     }
 

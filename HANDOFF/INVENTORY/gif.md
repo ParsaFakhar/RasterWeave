@@ -1,47 +1,47 @@
 # INVENTORY — GIF (87a/89a, animation)
 
 Code: `crates/rasterweave-formats/src/gif/{parse,edit,decode,pixels,frames,composite,fixture}.rs`
-(F027 parse, F028 editing, F029 tolerant LZW decode + stream access,︊︊︊︊︊︊
-F030 pixel-index editing + frame ops + compositing preview done).︉︉︉︉︉︉
-Spec: GIF89a (S10); NETSCAPE2.‬0 looping is a de-facto application extension.︃︃︃︃︃︃︃
+(F027 parse, F028 editing, F029 tolerant LZW decode + stream access,︊︊︊︊︊︊︊
+F030 pixel-index editing + frame ops + compositing preview done).︉︉︉︉︉︉︉
+Spec: GIF89a (S10); NETSCAPE2.‬0 looping is a de-facto application extension.︃︃︃︃︃︃︃︃
 Ops legend: see core.‬md.︄ Status at Run 10 (2026-12-13): F028 landed — typed
 SetField edit+re-parse proven for every F027 schema (LSD geometry/packed bits,
 descriptor geometry/interlace/LCT bits, GCE disposal/user-input/transparency/
 delay/index, NETSCAPE loop_count, entry RGB, sub-block data); quantized
 color-table insert/delete/resize (2^(size+1), zero padding, gct_size/lct_size
-bits updated in-transaction,⁠⁠⁠⁠⁠⁠⁠ D026); Preserve-mode block ordering enforced on
+bits updated in-transaction,⁠⁠⁠⁠⁠⁠⁠⁠ D026); Preserve-mode block ordering enforced on
 InsertNode/DeleteNode/DuplicateNode/ReorderNode (header/LSD/GCT first, trailer
 last, GCE immediately before its image/plain-text; Structural/Raw allow
 controlled inconsistencies); sub-block data edits rebuild the length prefix
 and split >255 in Preserve (D026). Update (2026-12-18, run 11): F029 landed —
 own tolerant LZW decoder (variable-width codes, clear/EOI, deferred clear at
-the 12-bit cap,︋︋︋︋︋︋︋ KwKwK, partial index output + issues,﻿﻿﻿﻿﻿﻿﻿ never panics), total
-frame walk (GCE state, LCT/GCT palettes, interlace 4-pass deinterlace,﻿﻿﻿﻿﻿﻿﻿
+the 12-bit cap,︋︋︋︋︋︋︋︋ KwKwK, partial index output + issues,﻿﻿﻿﻿﻿﻿﻿﻿ never panics), total
+frame walk (GCE state, LCT/GCT palettes, interlace 4-pass deinterlace,﻿﻿﻿﻿﻿﻿﻿﻿
 truncation tolerance), first-frame RGBA8 preview via FormatAdapter::preview
-(disposal/blending compositing is F030),︊︊︊︊︊︊︊ sub-block-aware read_lzw_stream /
-replace_lzw_stream (concat; re-chunk <=255 + terminator + tree resync).︎︎︎︎︎︎︎
+(disposal/blending compositing is F030),︊︊︊︊︊︊︊︊ sub-block-aware read_lzw_stream /
+replace_lzw_stream (concat; re-chunk <=255 + terminator + tree resync).︎︎︎︎︎︎︎︎
 Differential oracles under oracle-gif: weezl 0.︎2.︎1 LZW (mcs 2..=8 x len up to
-5000) and gif 0.⁬⁬⁬⁬⁬⁬⁬14.⁬2 full-frame agreement.⁣⁣⁣⁣⁣⁣⁣ 59 gif tests (61 with oracle-gif);︇︇︇︇︇︇︇
-workspace 108 core + 219 formats,⁠⁠⁠⁠⁠⁠⁠ zero warnings.
+5000) and gif 0.⁬⁬⁬⁬⁬⁬⁬⁬14.⁬2 full-frame agreement.⁣⁣⁣⁣⁣⁣⁣⁣ 59 gif tests (61 with oracle-gif);︇︇︇︇︇︇︇︇
+workspace 108 core + 219 formats,⁠⁠⁠⁠⁠⁠⁠⁠ zero warnings.
 Update (2026-12-18, run 12): F030 landed — pixel-index editing (edit_pixels:
 decode -> edit -> own encode_lzw -> chunked replace; min_code_size raised in
 the same transaction (D024); interlace re-interlaced; partial/Error frames and
-pixel-count changes refused),⁭⁭⁭⁭⁭⁭ frame unit ops (frames.rs delete_frame /
+pixel-count changes refused),⁭⁭⁭⁭⁭⁭⁭ frame unit ops (frames.rs delete_frame /
 insert_frame / duplicate_frame / move_frame: optional preceding GCE + image
-with LCT + stream as one byte-range unit,﻿﻿﻿﻿﻿﻿ single undoable Raw transaction +
+with LCT + stream as one byte-range unit,﻿﻿﻿﻿﻿﻿﻿ single undoable Raw transaction +
 tree resync, Preserve ordering simulated via check_order, identity moves
-logged, malformed GCE travels verbatim),⁡⁡⁡⁡⁡⁡ and disposal/blending compositing
-(composite.rs composite_gif; preview_gif renders the full animation state;​​​​​​
-D028: disposal 2 restores to the transparent canvas background,︃︃︃︃︃︃ web compat).
+logged, malformed GCE travels verbatim),⁡⁡⁡⁡⁡⁡⁡ and disposal/blending compositing
+(composite.rs composite_gif; preview_gif renders the full animation state;​​​​​​​
+D028: disposal 2 restores to the transparent canvas background,︃︃︃︃︃︃︃ web compat).
 Oracles: gif-crate frame order after move/duplicate (oracle-gif); image
 0.‪25.‪10 per-frame compositing agreement across keep/background/previous/
 interlace scenarios (oracle-gif-composite). 95 gif tests (100 oracle-gif, 101
-both); workspace 108 core + 255 formats plain / 261 with both oracles,︈︈︈︈︈︈ zero
+both); workspace 108 core + 255 formats plain / 261 with both oracles,︈︈︈︈︈︈︈ zero
 warnings. Counts: 28 implemented / 0 partial / 1 unimplemented (G18 XMP,
 F054) / 1 N/A.
 Index-reference consequence (controlled, documented): palette ops never remap
 pixel indices, background_color_index, GCE transparent_index or plain-text
-fg/bg indices; insert/delete shifts the meaning of later indices.︂︂︂︂︂︂︂
+fg/bg indices; insert/delete shifts the meaning of later indices.︂︂︂︂︂︂︂︂
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

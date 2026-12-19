@@ -676,7 +676,7 @@ mod tests {
 
         // cache flag set with cache_bits = 0 (invalid)
         let mut p = vp8l_data();
-        p[5] |= 0b0000_0010;
+        p[5] = (p[5] | 0b0000_0010) & !0b0000_1000;
         let bytes = riff(&chunk(b"VP8L", &p));
         let out = parse(&bytes);
         assert!(codes(&out).contains(&"webp.vp8l.cache_bits".to_string()));
@@ -689,8 +689,9 @@ mod tests {
             for cut in 0..full.len() {
                 let bytes = &full[..cut];
                 let out = parse(bytes);
-                if cut >= 20 && cut < full.len() {
-                    // inside a declared-complete payload the walk must complain
+                if cut >= 20 && cut < 20 + fixture.len() {
+                    // inside the declared payload region the walk must complain
+                    // (a cut removing only the parity pad leaves a complete chunk)
                     let cs = codes(&out);
                     assert!(cs.iter().any(|c| c.starts_with("webp.vp8l.") || c == "webp.chunk_size" || c == "webp.truncated"), "cut {cut}: {cs:?}");
                 }

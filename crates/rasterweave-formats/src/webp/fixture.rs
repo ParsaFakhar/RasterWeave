@@ -171,7 +171,7 @@ pub fn vp8l_normal() -> Vec<u8> {
     bw.push(1, 1); // max_symbol present
     bw.push(0, 3); // length_nbits = 2
     bw.push(0, 2); // max_symbol = 2
-    bw.push(0, 1); // code-length symbol 0 -> length 1 for symbol 0
+    bw.push(1, 1); // code-length symbol 0 -> length 1 for symbol 0
     bw.push(1, 1); // code-length symbol 1 -> length 1 for symbol 1
     single_code(&mut bw, 0); // red
     single_code(&mut bw, 0); // blue
