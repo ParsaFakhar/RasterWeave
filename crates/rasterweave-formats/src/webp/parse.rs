@@ -6,7 +6,7 @@
 //! payload + odd-size pad byte), unknown chunks, truncated chunks
 //! (malformed nodes), and post-declared-body trailing data. Problems are
 //! issues, never panics, never dropped bytes. VP8L payloads get structural
-//! bitstream access (F044, `vp8l.rs`); VP8 payloads stay span-only until
+//! bitstream access (F044, `vp8l.rs`; F045, `vp8.rs`); ICCP/EXIF/XMP stay span-only until
 //! F045; ANMF frame data is walked as nested padded chunks (one level —
 //! frames never contain frames).
 
@@ -272,6 +272,8 @@ fn walk_chunks(
             }
             "VP8L" if size >= 5 => super::vp8l::attach_vp8l(b, node, bytes, data_start, size, limits, issues, node_count),
             "VP8L" => issues.push(Issue::new(Severity::Warning, "webp.vp8l", format!("VP8L payload {size} < 5-byte header; kept verbatim")).at_span(Span::new(data_start, size))),
+            "VP8 " if size >= 3 => super::vp8::attach_vp8(b, node, bytes, data_start, size, limits, issues, node_count),
+            "VP8 " => issues.push(Issue::new(Severity::Warning, "webp.vp8", format!("VP8 payload {size} < 3-byte frame tag; kept verbatim")).at_span(Span::new(data_start, size))),
             _ => {}
         }
         // Opaque payload child (span-referenced, never copied into a field).

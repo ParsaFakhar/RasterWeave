@@ -1,51 +1,51 @@
 # INVENTORY — WebP (RIFF container, VP8/VP8L, animation)
 
 Code: `crates/rasterweave-formats/src/webp/{parse,vp8l,fields,policy,fixture}.rs`
-(F042–F044 done; VP8 bitstream F045,⁤ decode F046,
+(F042–F044 done; VP8 bitstream F045,⁤⁤ decode F046,
 animation/metadata F047).
 Spec: WebP RIFF container (S14), lossless bitstream (S15), VP8 RFC 6386 (S16).
 Ops legend: see core.md.
 
 Status at Run 21 (2026-12-20): F042 landed — total lossless RIFF container
 parse: RIFF header + declared-size audits (odd / <4 / past-EOF), padded chunk
-walk (FourCC printability, u32 LE size,⁪⁪ odd-size pad incl.‭‭ missing/non-zero
-audits), VP8X feature bits + uint24 minus-one canvas,⁯⁯ ANIM bgcolor/loop,
+walk (FourCC printability, u32 LE size,⁪⁪⁪ odd-size pad incl.‭‭‭ missing/non-zero
+audits), VP8X feature bits + uint24 minus-one canvas,⁯⁯⁯ ANIM bgcolor/loop,
 ANMF 16-byte frame header + frame data walked as nested padded chunks (one
-level), ALPH header bits,⁪⁪ unknown chunks verbatim + unknown flag,‍‍ trailing
-and truncated remainders verbatim,⁫⁫ ordering/reserved-bit audits as issues
+level), ALPH header bits,⁪⁪⁪ unknown chunks verbatim + unknown flag,‍‍‍ trailing
+and truncated remainders verbatim,⁫⁫⁫ ordering/reserved-bit audits as issues
 (never repair). `serialize(parse(b)) == b` over lossy/lossless/extended/
-animated fixtures, EVERY truncation cut 0.︂︂.︂︂=len, and deterministic garbage
-(14 tests). serialize = pure materialization;﻿﻿ recalc policies + Preserve
-ordering gates land F043.⁬⁬ CLI smoke CONFIRMED: info/tree/validate/raw
-replace/export byte-identical; preview reports named-unavailable until F046.‍‍
+animated fixtures, EVERY truncation cut 0.︂︂︂.︂︂︂=len, and deterministic garbage
+(14 tests). serialize = pure materialization;﻿﻿﻿ recalc policies + Preserve
+ordering gates land F043.⁬⁬⁬ CLI smoke CONFIRMED: info/tree/validate/raw
+replace/export byte-identical; preview reports named-unavailable until F046.‍‍‍
 VP8/VP8L bitstream payloads stay span-only until F044/F045.
 
 Status at Run 22 (2026-12-20, F043): container field editing landed —
 `webp/fields.rs` (Preserve ordering gates for chunk insert/delete/dup/reorder,
 chunk helpers, payload-resize lowering) and `webp/policy.rs`
-(`webp.riff_size` / `webp.chunk_size`,︆ Recalculate/Preserve/Explicit, export
-copy only per D021).⁬ Typed `SetField` covers every container field through the
-generic engine: the integer encoder honors the span width,︄ so uint24 minus-one
-fields and 1-byte bit fields need no adapter lowering.‬ Payload resize on a
+(`webp.riff_size` / `webp.chunk_size`,︆︆ Recalculate/Preserve/Explicit, export
+copy only per D021).⁬⁬ Typed `SetField` covers every container field through the
+generic engine: the integer encoder honors the span width,︄︄ so uint24 minus-one
+fields and 1-byte bit fields need no adapter lowering.‬‬ Payload resize on a
 chunk `data` node rebuilds `chunk_size` and inserts/removes the parity pad in
 ONE transaction; container structural edits additionally rebuild the RIFF body
-size (D046: the declared size bounds the next parse,⁮ so a stale smaller value
-would truncate the edited bytes).​ 17 fields tests + 14 parse tests = 31 webp;⁫
+size (D046: the declared size bounds the next parse,⁮⁮ so a stale smaller value
+would truncate the edited bytes).​​ 17 fields tests + 14 parse tests = 31 webp;⁫⁫
 ANMF frame-data ordering audits reported as issues (never repaired).
 
 Status at Run 24 (2026-12-20, F044): VP8L bitstream structural access landed —
-new `webp/vp8l.rs` (own LSB-first reader;︄ core BitReader is MSB-first,‌ D034):
+new `webp/vp8l.rs` (own LSB-first reader;︄︄ core BitReader is MSB-first,‌‌ D034):
 total payload walk (40-bit header, transform list + nested entropy images with
 pixel/alloc budgets, color cache, meta-prefix groups, five Huffman prefix codes
-per group, opaque lz77 tail span + start_bit), issues never repair.︊ Byte-rounded
+per group, opaque lz77 tail span + start_bit), issues never repair.︊︊ Byte-rounded
 spans overlap the whole-payload `data` sibling (legal per check_integrity).
 Typed Preserve edits: dims (adapter lowering — the generic Bits encoder is
 single-byte only), alpha_is_used, version; signature locked 0x2F / version 0,
 transform/Huffman/cache read-only; lz77 tail resize merges the shared first
 byte via a masked Bits op and refuses empty-tail removal (D047). 9 vp8l +
-5 fields tests = 14 new (45 webp); gate 108 core + 413 formats + 54 cli = 575,⁫
-zero warnings. CLI smoke: tree shows the bitstream structure;⁠ set
-width_minus_one touches exactly 1 byte,︂ Valid.
+5 fields tests = 14 new (45 webp); gate 108 core + 413 formats + 54 cli = 575,⁫⁫
+zero warnings. CLI smoke: tree shows the bitstream structure;⁠⁠ set
+width_minus_one touches exactly 1 byte,︂︂ Valid.
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

@@ -52,9 +52,212 @@ pub fn anmf(x2: u32, y2: u32, w: u32, h: u32, duration: u32, flags: u8, frame_da
     v
 }
 
-/// Opaque VP8 keyframe-ish payload (container tests never decode it).
+/// VP8 bool-coded arithmetic writer (RFC 6386 §7; the encoder counterpart
+/// of the §20.2 reference decoder). Independent big-int implementation:
+/// `low` is the interval lower bound at precision 2^(8+shifts), carries
+/// propagate through the whole vector, so no settled-bit machinery is
+/// needed. Fixture-only — the product never re-encodes bool headers (F045).
+pub struct BoolWriter {
+    range: u32,
+    low: Vec<u8>,
+    shifts: u32,
+}
+
+impl BoolWriter {
+    pub fn new() -> Self {
+        Self { range: 255, low: Vec::new(), shifts: 0 }
+    }
+
+    /// One bool with probability `prob` of being 0.
+    pub fn put(&mut self, bit: u32, prob: u8) {
+        let split = 1 + (((self.range - 1) * u32::from(prob)) >> 8);
+        if bit == 1 {
+            self.add_low(split);
+            self.range -= split;
+        } else {
+            self.range = split;
+        }
+        while self.range < 128 {
+            self.range <<= 1;
+            self.shifts += 1;
+        }
+    }
+
+    fn add_low(&mut self, v: u32) {
+        let byte_off = (self.shifts / 8) as usize;
+        let bit_off = self.shifts % 8;
+        let mut carry = u64::from(v) << bit_off;
+        let need = byte_off + 3;
+        if self.low.len() < need {
+            self.low.resize(need, 0);
+        }
+        let mut i = byte_off;
+        while carry != 0 {
+            if i == self.low.len() {
+                self.low.push(0);
+            }
+            let s = u64::from(self.low[i]) + (carry & 0xFF);
+            self.low[i] = s as u8;
+            carry = (carry >> 8) + (s >> 8);
+            i += 1;
+        }
+    }
+
+    /// `n`-bit literal, MSB first (n bools at probability 128).
+    pub fn uint(&mut self, val: u32, n: u32) {
+        for i in (0..n).rev() {
+            self.put((val >> i) & 1, 128);
+        }
+    }
+
+    /// Magnitude L(n) + sign L(1) — the sign bit is always written.
+    pub fn int(&mut self, mag: u32, n: u32, neg: bool) {
+        self.uint(mag, n);
+        self.put(u32::from(neg), 128);
+    }
+
+    /// Flag-gated signed value (`bool_maybe_get_int` counterpart).
+    pub fn maybe_int(&mut self, present: bool, mag: u32, n: u32, neg: bool) {
+        self.put(u32::from(present), 128);
+        if present {
+            self.int(mag, n, neg);
+        }
+    }
+
+    /// Any value in [low, low+range) decodes identically; emit `low`
+    /// MSB-first at precision 8+shifts, plus two zero pad bytes so the
+    /// decoder's lazy byte loads never run past the buffer.
+    pub fn finish(self) -> Vec<u8> {
+        let total = ((8 + self.shifts + 7) / 8) as usize;
+        assert!(self.low.len() <= total || self.low[total..].iter().all(|&b| b == 0), "low exceeds precision");
+        let mut out = vec![0u8; total + 2];
+        for (i, &b) in self.low.iter().enumerate().take(total) {
+            out[total - 1 - i] = b;
+        }
+        out
+    }
+}
+
+/// VP8 keyframe payload: 3-byte frame tag (version 0, show_frame 1),
+/// 9D 01 2A start code, LE16 dims (scale 0), then the bool-coded frame
+/// header written by `header`, zero-padded to `p0_len` partition-0 bytes
+/// (the padding stands in for opaque macroblock prediction data).
+fn vp8_keyframe(header: impl FnOnce(&mut BoolWriter), p0_len: usize, w: u16, h: u16) -> Vec<u8> {
+    let mut bw = BoolWriter::new();
+    header(&mut bw);
+    let mut p0 = bw.finish();
+    assert!(p0.len() <= p0_len, "fixture header exceeds partition 0");
+    p0.resize(p0_len, 0);
+    let tag: u32 = (1 << 4) | ((p0_len as u32) << 5);
+    let mut v = Vec::new();
+    v.extend_from_slice(&tag.to_le_bytes()[..3]);
+    v.extend_from_slice(&[0x9d, 0x01, 0x2a]);
+    v.extend_from_slice(&w.to_le_bytes());
+    v.extend_from_slice(&h.to_le_bytes());
+    v.extend_from_slice(&p0);
+    v
+}
+
+/// Minimal valid VP8 keyframe: 2x2, everything off/zero, one partition
+/// (16-byte partition 0). Container tests use it as an opaque payload;
+/// vp8.rs tests walk its real header.
 pub fn vp8_data() -> Vec<u8> {
-    vec![0x50, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00]
+    vp8_keyframe(|bw| {
+        bw.put(0, 128); bw.put(0, 128);               // color_space, clamping
+        bw.put(0, 128);                               // segmentation_enabled
+        bw.put(0, 128); bw.uint(0, 6); bw.uint(0, 3); // filter type/level/sharpness
+        bw.put(0, 128);                               // lf adjust
+        bw.uint(0, 2);                                // log2 partitions = 0
+        bw.uint(0, 7);                                // y_ac_qi
+        for _ in 0..5 { bw.put(0, 128); }             // quant delta flags
+        bw.put(0, 128);                               // refresh_entropy_probs
+    }, 16, 2, 2)
+}
+
+/// VP8 keyframe with segmentation (absolute mode, signed quantizer/filter
+/// values, two tree probs), loop-filter deltas and a negative y_dc delta.
+pub fn vp8_data_segmented() -> Vec<u8> {
+    vp8_keyframe(|bw| {
+        bw.put(0, 128); bw.put(0, 128);
+        bw.put(1, 128);                               // segmentation_enabled
+        bw.put(1, 128);                               // update_map
+        bw.put(1, 128);                               // update_data
+        bw.put(1, 128);                               // feature_mode = absolute
+        bw.maybe_int(true, 37, 7, false);             // seg0 quant +37
+        bw.maybe_int(false, 0, 7, false);
+        bw.maybe_int(true, 12, 7, true);              // seg2 quant -12
+        bw.maybe_int(false, 0, 7, false);
+        bw.maybe_int(false, 0, 6, false);
+        bw.maybe_int(true, 5, 6, true);               // seg1 filter -5
+        bw.maybe_int(false, 0, 6, false);
+        bw.maybe_int(false, 0, 6, false);
+        bw.put(1, 128); bw.uint(200, 8);              // tree prob 0
+        bw.put(1, 128); bw.uint(100, 8);              // tree prob 1
+        bw.put(0, 128);                               // prob 2 default 255
+        bw.put(0, 128); bw.uint(9, 6); bw.uint(3, 3); // filter 0/9/3
+        bw.put(1, 128); bw.put(1, 128);               // lf adj enabled + update
+        bw.maybe_int(true, 7, 6, false);              // ref delta 0 +7
+        for _ in 0..3 { bw.maybe_int(false, 0, 6, false); }
+        for _ in 0..4 { bw.maybe_int(false, 0, 6, false); }
+        bw.uint(0, 2); bw.uint(4, 7);                 // 1 partition, y_ac_qi 4
+        bw.maybe_int(true, 2, 4, true);               // y_dc -2
+        for _ in 0..4 { bw.put(0, 128); }
+        bw.put(0, 128);                               // refresh_entropy_probs
+    }, 24, 4, 4)
+}
+
+/// VP8 keyframe with four token partitions (sizes 4, 6, 8); the uint24 LE
+/// size table occupies the last 9 bytes of the 24-byte partition 0.
+pub fn vp8_data_multipart() -> Vec<u8> {
+    let mut bw = BoolWriter::new();
+    bw.put(0, 128); bw.put(0, 128);
+    bw.put(0, 128);
+    bw.put(0, 128); bw.uint(0, 6); bw.uint(0, 3);
+    bw.put(0, 128);
+    bw.uint(2, 2);                                    // log2 partitions = 2
+    bw.uint(0, 7);
+    for _ in 0..5 { bw.put(0, 128); }
+    bw.put(0, 128);
+    let mut p0 = bw.finish();
+    assert!(p0.len() <= 15, "multipart header too long");
+    p0.resize(15, 0);
+    for s in [4u32, 6, 8] {
+        p0.extend_from_slice(&s.to_le_bytes()[..3]);
+    }
+    let tag: u32 = (1 << 4) | (24 << 5);
+    let mut v = Vec::new();
+    v.extend_from_slice(&tag.to_le_bytes()[..3]);
+    v.extend_from_slice(&[0x9d, 0x01, 0x2a]);
+    v.extend_from_slice(&4u16.to_le_bytes());
+    v.extend_from_slice(&4u16.to_le_bytes());
+    v.extend_from_slice(&p0);
+    v.extend_from_slice(&[1u8; 4]);
+    v.extend_from_slice(&[2u8; 6]);
+    v.extend_from_slice(&[3u8; 8]);
+    v
+}
+
+/// VP8 interframe: frame tag only (no start code/dims), golden/altref
+/// refreshed (no copy fields), refresh_last set.
+pub fn vp8_data_inter() -> Vec<u8> {
+    let mut bw = BoolWriter::new();
+    bw.put(0, 128);                                   // segmentation off
+    bw.put(0, 128); bw.uint(0, 6); bw.uint(0, 3);
+    bw.put(0, 128);
+    bw.uint(0, 2); bw.uint(0, 7);
+    for _ in 0..5 { bw.put(0, 128); }
+    bw.put(1, 128);                                   // refresh_golden
+    bw.put(1, 128);                                   // refresh_alternate
+    bw.put(0, 128); bw.put(0, 128);                   // sign biases
+    bw.put(0, 128);                                   // refresh_entropy
+    bw.put(1, 128);                                   // refresh_last
+    let mut p0 = bw.finish();
+    assert!(p0.len() <= 12, "inter header too long");
+    p0.resize(12, 0);
+    let tag: u32 = 1 | (1 << 4) | (12 << 5);
+    let mut v = tag.to_le_bytes()[..3].to_vec();
+    v.extend_from_slice(&p0);
+    v
 }
 
 /// LSB-first bit writer for VP8L fixtures (spec S15 §1). `finish`

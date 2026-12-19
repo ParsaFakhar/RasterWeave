@@ -1,27 +1,27 @@
 # INVENTORY — JPEG (JFIF/EXIF, baseline/progressive/arithmetic)
 
 Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,decode,coefficients,pixels,fixture}.rs`
-(F031 parse + F032 editing + F033 scan access + F036 baseline decode + F037 coefficient/pixel editing done).︄︄︄︄︄
+(F031 parse + F032 editing + F033 scan access + F036 baseline decode + F037 coefficient/pixel editing done).︄︄︄︄︄︄
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
 Ops legend: see core.‬md.︄ Status at Run 18 (2026-12-20): F037 landed — `jpeg/coefficients.rs` (J32:
 per-block RAW DCT inspection with scan/component/block addressing;
 coefficient/block edits re-entropy-code the whole owning scan with the
 document's own DHT/DQT/geometry/restart interval; incomplete scans and
 missing table symbols refused) and `jpeg/pixels.rs` (J33/J34: full-res RGBA
-inspection; set_pixels region edit re-transforms only intersecting blocks,︆︆︆︆︆
+inspection; set_pixels region edit re-transforms only intersecting blocks,︆︆︆︆︆︆
 untouched blocks keep exact RAW coefficients and untouched scans stay
-byte-identical, one undoable transaction;⁯⁯⁯⁯⁯ explicit reencode with
+byte-identical, one undoable transaction;⁯⁯⁯⁯⁯⁯ explicit reencode with
 quality/Annex-K-scaled-or-custom quant tables/S444-S422-S420 sampling/restart
-interval, Annex K Huffman tables,︈︈︈︈︈ coding-region splice preserving
-APPn/COM/trailing bytes, Preserve re-parse+order+scan gate).﻿﻿﻿﻿﻿ F036 (run 17) —
+interval, Annex K Huffman tables,︈︈︈︈︈︈ coding-region splice preserving
+APPn/COM/trailing bytes, Preserve re-parse+order+scan gate).﻿﻿﻿﻿﻿﻿ F036 (run 17) —
 `jpeg/decode.rs` tolerant baseline Huffman decode: self-contained marker walk
-(consistency with the structural scan map proven by test),⁭⁭⁭⁭⁭ DHT/DQT/SOF/SOS,
+(consistency with the structural scan map proven by test),⁭⁭⁭⁭⁭⁭ DHT/DQT/SOF/SOS,
 dequant → float separable 8×8 IDCT with DC shortcut → nearest/box upsample →
-JFIF/Adobe/grayscale color transforms;﻿﻿﻿﻿﻿ planes pre-filled mid-gray so damaged
-scans render partially with jpeg.︅︅︅︅︅decode.⁤* issues;⁢ power-of-two preview
-downscale inside F013 PreviewLimits;⁠⁠⁠⁠⁠ progressive/arithmetic/lossless/
-hierarchical/12-bit → explicit named Unsupported;︌︌︌︌︌ zune-jpeg differential
-oracle (OPT oracle-jpeg, ±2/px on 5 fixture cases).⁪⁪⁪⁪⁪ 113 jpeg tests (F031 parse + F032 editing + F033 scan access + F034 metadata
+JFIF/Adobe/grayscale color transforms;﻿﻿﻿﻿﻿﻿ planes pre-filled mid-gray so damaged
+scans render partially with jpeg.︅︅︅︅︅︅decode.⁤* issues;⁢ power-of-two preview
+downscale inside F013 PreviewLimits;⁠⁠⁠⁠⁠⁠ progressive/arithmetic/lossless/
+hierarchical/12-bit → explicit named Unsupported;︌︌︌︌︌︌ zune-jpeg differential
+oracle (OPT oracle-jpeg, ±2/px on 5 fixture cases).⁪⁪⁪⁪⁪⁪ 113 jpeg tests (F031 parse + F032 editing + F033 scan access + F034 metadata
 + F035 scan script + F036 decode + F037 coefficients/pixels; 114 with
 oracle-jpeg).
 PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).

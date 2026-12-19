@@ -17,10 +17,14 @@
 //!   header fields, transform list, color cache, meta entropy image,
 //!   Huffman prefix-code groups; the top-level LZ77 stream stays opaque.
 //!   Safe field edits: dims (adapter lowering), alpha/version (generic).
-//! - VP8 bitstream access (F045), tolerant decode (F046) and metadata
-//!   (F047) land in later features; until then VP8/ICCP/EXIF/XMP payloads
-//!   stay span-only and `preview` reports the default named unavailable
-//!   outcome.
+//! - `vp8` (F045): VP8 lossy structural walk — raw frame tag + keyframe
+//!   header fields, bool-decoded partition-0 frame header (RFC 6386
+//!   Annex A §19.2 through the dequant/refresh flags), token partition
+//!   layout with opaque `data` spans. Bool-coded fields are read-only
+//!   interpretations; raw payload ops stay available.
+//! - Tolerant decode (F046) and metadata (F047) land in later features;
+//!   until then ICCP/EXIF/XMP payloads stay span-only and `preview`
+//!   reports the default named unavailable outcome.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
@@ -28,6 +32,7 @@
 pub mod fields;
 pub mod parse;
 pub mod policy;
+mod vp8;
 mod vp8l;
 
 #[cfg(test)]
