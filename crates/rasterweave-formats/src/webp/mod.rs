@@ -13,10 +13,14 @@
 //! - `policy` (F043): `webp.riff_size` / `webp.chunk_size` export-time
 //!   recalculation (Preserve recalculates, Structural/Raw preserve,
 //!   Explicit writes a controlled inconsistency; D021).
-//! - Bitstream access (F044/F045), tolerant decode (F046) and metadata
-//!   (F047) land in later features; until then VP8/VP8L/ICCP/EXIF/XMP
-//!   payloads stay span-only and `preview` reports the default named
-//!   unavailable outcome.
+//! - `vp8l` (F044): LSB-first structural walk of complete VP8L payloads —
+//!   header fields, transform list, color cache, meta entropy image,
+//!   Huffman prefix-code groups; the top-level LZ77 stream stays opaque.
+//!   Safe field edits: dims (adapter lowering), alpha/version (generic).
+//! - VP8 bitstream access (F045), tolerant decode (F046) and metadata
+//!   (F047) land in later features; until then VP8/ICCP/EXIF/XMP payloads
+//!   stay span-only and `preview` reports the default named unavailable
+//!   outcome.
 //!
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
@@ -24,6 +28,7 @@
 pub mod fields;
 pub mod parse;
 pub mod policy;
+mod vp8l;
 
 #[cfg(test)]
 mod fixture;

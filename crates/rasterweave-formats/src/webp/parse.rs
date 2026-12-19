@@ -5,9 +5,10 @@
 //! 12-byte RIFF/WEBP header, well-formed chunks (FourCC + u32 LE size +
 //! payload + odd-size pad byte), unknown chunks, truncated chunks
 //! (malformed nodes), and post-declared-body trailing data. Problems are
-//! issues, never panics, never dropped bytes. VP8/VP8L bitstream payloads
-//! stay span-only until F044/F045; ANMF frame data is walked as nested
-//! padded chunks (one level — frames never contain frames).
+//! issues, never panics, never dropped bytes. VP8L payloads get structural
+//! bitstream access (F044, `vp8l.rs`); VP8 payloads stay span-only until
+//! F045; ANMF frame data is walked as nested padded chunks (one level —
+//! frames never contain frames).
 
 use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, SerializeError, Sniff};
 use rasterweave_core::limits::{to_usize, LimitError, Limits};
@@ -269,6 +270,8 @@ fn walk_chunks(
                 offset = payload_end + u64::from(pad_present);
                 continue;
             }
+            "VP8L" if size >= 5 => super::vp8l::attach_vp8l(b, node, bytes, data_start, size, limits, issues, node_count),
+            "VP8L" => issues.push(Issue::new(Severity::Warning, "webp.vp8l", format!("VP8L payload {size} < 5-byte header; kept verbatim")).at_span(Span::new(data_start, size))),
             _ => {}
         }
         // Opaque payload child (span-referenced, never copied into a field).

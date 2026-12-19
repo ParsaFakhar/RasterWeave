@@ -1,8 +1,8 @@
 {
-  "run": 22,
+  "run": 23,
   "phase": "IMPLEMENTATION",
   "current_feature": "F044",
-  "next_action": "F044 IN_PROGRESS (run 23): webp VP8L bitstream structural access. VP8L payloads are still span-only (`webp/VP8L[x]/data[0]`, nested under ANMF for animation); add `webp/vp8l.rs` that walks the payload BIT-WISE, LSB-first per the VP8L spec (S15 in SOURCES) — do NOT reuse core's MSB-first BitReader (D034); write a small LSB reader in vp8l.rs if none exists. Expose typed children under the VP8L chunk: signature 0x2F + version bits, 14-bit width/height minus one (byte-span fields), alpha_is_used, the transform list (predictor/cross-color/subtract-green/color-indexing with each transform's bits) up to the end-of-transforms marker, then the color-cache flag+bits, the five prefix codes of the (meta) Huffman group (simple vs normal code-length trees; keep code tables as fields, not arrays of nodes unless the budget allows), and the LZ77 stream start — the prefix-coded stream itself stays one opaque span. Malformed/truncated input becomes webp.vp8l.* issues (never repair); serialize stays pure materialization; field edits only where structurally safe (dims/alpha/version) — transform/Huffman rewriting is NOT F044. Fixtures: simple_lossless/extended_still/animated already carry VP8L payloads (vp8l_data() is a stub — build real-enough headers in fixture.rs), every truncation cut byte-preserving, malformed signature + truncated Huffman reported. ONE gate; records D047 + TEST_PLAN Run 23 + FORMAT_MATRIX WebP cells + INVENTORY/webp.md W13–W19 + STATE; commit.",
+  "next_action": "F044 IN_PROGRESS (run 23): implement webp/vp8l.rs — LSB-first bit reader (own, NOT core BitReader D034), walk VP8L payload: signature 0x2F + 3 version bits, 14-bit dims minus-one, alpha_is_used, transform list (predictor/cross-color/subtract-green/color-indexing incl. transform bits) to end marker, color-cache flag+bits, five prefix codes of meta Huffman group (simple vs normal), LZ77 stream opaque span. Issues webp.vp8l.* never repair; safe field edits dims/alpha/version only. Fixture vp8l_data() real headers; truncation cuts byte-preserving; ONE gate; records D047 + TEST_PLAN Run 23 + FORMAT_MATRIX + INVENTORY W13-W19 + STATE; commit.",
   "task_sha256": "74e88aee8abccff0d8e38c5719aea696e56449690da5b54a8b95fd0ea2983b2a",
   "features": [
     {
@@ -542,7 +542,7 @@
     {
       "id": "F044",
       "name": "webp: VP8L bitstream structural access",
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "passes": false,
       "priority": 44,
       "tier": 2,

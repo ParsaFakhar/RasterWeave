@@ -20,6 +20,14 @@
 //!   shrink below their header. Structural/Raw replace only the payload —
 //!   stale sizes/pads are controlled inconsistencies, never silent repair.
 //!
+//! F044 adds the VP8L bitstream editing surface: `SetField` on the 14-bit
+//! `width_minus_one`/`height_minus_one` runs is lowered to a read-modify-
+//! write of just the touched header bytes (the generic Bits encoder is
+//! single-byte only); `alpha_is_used`/`version` use the generic encoder.
+//! Preserve mode refuses every other VP8L bitstream field edit (signature
+//! must stay 0x2F, version 0; transform/Huffman/cache rewriting is not
+//! structurally safe). `lz77` tail resizes reuse the payload lowering.
+//!
 //! Dependent RIFF/chunk sizes are export-time policies (`policy.rs`, D021).
 
 use rasterweave_core::limits::Limits;
@@ -115,6 +123,7 @@ pub fn validate_op(editor: &Editor, op: &MutationOp) -> Result<(), MutationError
             labels.insert(*to, moved);
             target.clone()
         }
+        MutationOp::SetField { target, value } => return vp8l_field_gate(tree, target, value),
         _ => return Ok(()),
     };
     let types: Vec<String> = labels.into_iter().filter(|l| is_fourcc(l)).collect();
@@ -331,7 +340,7 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
     let Some(tree) = editor.tree() else { return Ok(None) };
     let Some(PathTarget::Node(nid)) = tree.resolve_path(target) else { return Ok(None) };
     let Some(node) = tree.node(nid) else { return Ok(None) };
-    if node.kind != NodeKind::Payload || node.label != "data" {
+    if node.kind != NodeKind::Payload || !matches!(node.label.as_str(), "data" | "lz77") {
         return Ok(None);
     }
     let Some(pid) = node.parent else { return Ok(None) };
@@ -344,7 +353,8 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
     let payload = node.span;
     let pad_present = chunk.fields.iter().any(|f| f.name == "pad");
     let new_len = data.len() as u64;
-    // The data node may exclude a typed header prefix (ALPH: 1 byte).
+    // The payload node may exclude a typed prefix (ALPH: 1 byte; VP8L
+    // `lz77`: the whole header/transform/Huffman prologue).
     // chunk_size covers the WHOLE chunk payload, prefix included.
     let chunk_payload_len = chunk.span.len.checked_sub(8 + u64::from(pad_present))
         .ok_or(MutationError::Overflow { what: "webp chunk payload length" })?;
@@ -400,6 +410,78 @@ fn payload_edit(editor: &mut Editor, target: &str, data: &[u8]) -> Result<Option
     Ok(Some(out))
 }
 
+/// Preserve-mode gate for VP8L bitstream fields (F044). Only the dims,
+/// `alpha_is_used` and `version` are structurally safe; the signature must
+/// stay 0x2F and the version 0; transform/Huffman/cache/entropy-image
+/// fields are read-only interpretations until a later feature.
+fn vp8l_field_gate(tree: &StructureTree, target: &str, value: &FieldValue) -> Result<(), MutationError> {
+    let Some(PathTarget::Field(nid, fi)) = tree.resolve_path(target) else { return Ok(()) };
+    let Some(node) = tree.node(nid) else { return Ok(()) };
+    let Some(field) = node.fields.get(fi) else { return Ok(()) };
+    let mut cur = Some(nid);
+    let mut chunk = None;
+    while let Some(id) = cur {
+        let Some(n) = tree.node(id) else { break };
+        if n.label == "VP8L" && n.kind == NodeKind::Structure {
+            chunk = Some(id);
+            break;
+        }
+        cur = n.parent;
+    }
+    let Some(chunk_id) = chunk else { return Ok(()) };
+    let refuse = |what: &'static str| MutationError::UnsupportedValue { target: target.into(), what };
+    if nid != chunk_id {
+        return Err(refuse("VP8L transform/Huffman rewriting is not structurally safe (F044)"));
+    }
+    match field.name.as_str() {
+        "width_minus_one" | "height_minus_one" | "alpha_is_used" => Ok(()),
+        "signature" if value.as_u64() == Some(0x2F) => Ok(()),
+        "version" if value.as_u64() == Some(0) => Ok(()),
+        "signature" => Err(refuse("the VP8L signature must stay 0x2F in Preserve mode")),
+        "version" => Err(refuse("the VP8L version_number must stay 0 in Preserve mode")),
+        _ => Err(refuse("this VP8L bitstream field is not structurally safe to edit (F044)")),
+    }
+}
+
+/// Lower `SetField` on a VP8L 14-bit dimension: the LSB-first run crosses
+/// bytes, which the generic single-byte Bits encoder cannot write. One
+/// `RawReplace` of just the touched header bytes (read-modify-write keeps
+/// the neighbouring dimension intact), then resync (D015).
+fn vp8l_dims_edit(editor: &mut Editor, target: &str, value: &FieldValue) -> Result<Option<OpOutcome>, MutationError> {
+    let (at, bit_lo, bit_hi, expected) = {
+        let Some(tree) = editor.tree() else { return Ok(None) };
+        let Some(PathTarget::Field(nid, fi)) = tree.resolve_path(target) else { return Ok(None) };
+        let Some(node) = tree.node(nid) else { return Ok(None) };
+        if node.label != "VP8L" || node.kind != NodeKind::Structure || node.flags.malformed {
+            return Ok(None);
+        }
+        let Some(field) = node.fields.get(fi) else { return Ok(None) };
+        let (lo, hi) = match field.name.as_str() {
+            "width_minus_one" => (8u32, 22u32),
+            "height_minus_one" => (22, 36),
+            _ => return Ok(None),
+        };
+        (node.span.start + 8, lo, hi, field.value.ty())
+    };
+    let raw = value.as_u64().ok_or(MutationError::ValueTypeMismatch { target: target.into(), expected, got: value.ty() })?;
+    if raw > 0x3FFF {
+        return Err(MutationError::ValueOutOfRange { target: target.into(), value: raw, max: 0x3FFF });
+    }
+    let header = editor.read_range(at, at + 5)?;
+    let mut v = 0u64;
+    for (i, b) in header.iter().enumerate() {
+        v |= u64::from(*b) << (8 * i);
+    }
+    let mask = ((1u64 << (bit_hi - bit_lo)) - 1) << bit_lo;
+    v = (v & !mask) | (raw << bit_lo);
+    let bytes = v.to_le_bytes();
+    let lo = (bit_lo / 8) as usize;
+    let hi = bit_hi.div_ceil(8) as usize;
+    let out = editor.apply(&MutationOp::RawReplace { range: Span::new(at + lo as u64, (hi - lo) as u64), bytes: bytes[lo..hi].to_vec() })?;
+    resync(editor)?;
+    Ok(Some(out))
+}
+
 /// The adapter hook (F043): payload-resize lowering first, then ordering
 /// validation; Preserve-mode container structural edits are applied with
 /// their size fixups here, everything else is left to the generic engine
@@ -411,6 +493,11 @@ pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<
         }
     }
     validate_op(editor, op)?;
+    if let MutationOp::SetField { target, value } = op {
+        if let Some(out) = vp8l_dims_edit(editor, target, value)? {
+            return Ok(Some(out));
+        }
+    }
     if editor.policies().mode == ValidityMode::Preserve
         && matches!(
             op,
@@ -432,7 +519,7 @@ pub(crate) fn apply_hook(editor: &mut Editor, op: &MutationOp) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::webp::fixture::{animated, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8l_data, with_unknown_and_trailing};
+    use crate::webp::fixture::{animated, chunk, extended_still, riff, simple_lossless, simple_lossy, vp8l_data, vp8l_transforms, with_unknown_and_trailing};
     use crate::webp::parse::WebpAdapter;
     use rasterweave_core::adapter::FormatAdapter;
     use rasterweave_core::validation::{RecalcPolicy, ValidationStatus};
@@ -689,5 +776,74 @@ mod tests {
         let frame = super::super::fixture::anmf(0, 0, 2, 2, 40, 0, &fd);
         let out = parse_webp(&riff(&chunk(b"ANMF", &frame)), &Limits::default());
         assert!(out.issues.iter().any(|i| i.message.contains("more than one bitstream")));
+    }
+
+    #[test]
+    fn vp8l_dims_set_changes_only_touched_bytes() {
+        let bytes = simple_lossless();
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/width_minus_one".into(), value: FieldValue::U64(100) }).unwrap();
+        let after = ed.materialize().unwrap();
+        assert_eq!(after.len(), bytes.len());
+        let diff: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != after[i]).collect();
+        // width run = payload bytes 1..3 -> file offsets 21..23
+        assert!(!diff.is_empty() && diff.iter().all(|&i| (21..23).contains(&i)), "{diff:?}");
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/width_minus_one"), 100);
+        // height edit shares byte 22 but must keep the width intact
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/height_minus_one".into(), value: FieldValue::U64(0x3FFF) }).unwrap();
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/width_minus_one"), 100);
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/height_minus_one"), 0x3FFF);
+        let out = reparse(&mut ed);
+        assert!(out.issues.iter().all(|i| i.severity != Severity::Error), "{:?}", out.issues);
+    }
+
+    #[test]
+    fn vp8l_alpha_and_version_use_generic_bits() {
+        let bytes = simple_lossless();
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/alpha_is_used".into(), value: FieldValue::Bits { raw: 1, width: 1 } }).unwrap();
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/alpha_is_used"), 1);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/version".into(), value: FieldValue::Bits { raw: 0, width: 3 } }).unwrap();
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/width_minus_one"), 1);
+    }
+
+    #[test]
+    fn vp8l_unsafe_fields_gated_in_preserve() {
+        let bytes = simple_lossless();
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        assert!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/signature".into(), value: FieldValue::U8(0x2E) }).is_err());
+        assert!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/version".into(), value: FieldValue::Bits { raw: 1, width: 3 } }).is_err());
+        assert!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/color_cache_used".into(), value: FieldValue::Bits { raw: 1, width: 1 } }).is_err());
+        assert!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/huffman[0]/green_num_symbols".into(), value: FieldValue::U64(2) }).is_err());
+        assert!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/width_minus_one".into(), value: FieldValue::U64(0x4000) }).is_err());
+        assert!(apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/width_minus_one".into(), value: FieldValue::Text("x".into()) }).is_err());
+        assert_eq!(ed.materialize().unwrap(), bytes);
+    }
+
+    #[test]
+    fn vp8l_structural_mode_allows_controlled_version() {
+        let bytes = simple_lossless();
+        let mut ed = editor_for(&bytes, ValidityMode::Structural);
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/version".into(), value: FieldValue::Bits { raw: 1, width: 3 } }).unwrap();
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/version"), 1);
+        let out = reparse(&mut ed);
+        assert!(out.issues.iter().any(|i| i.code == "webp.vp8l.version"));
+    }
+
+    #[test]
+    fn vp8l_lz77_resize_keeps_sizes_consistent() {
+        let bytes = riff(&chunk(b"VP8L", &vp8l_transforms()));
+        let mut ed = editor_for(&bytes, ValidityMode::Preserve);
+        let old = {
+            let PathTarget::Node(n) = ed.tree().unwrap().resolve_path("webp/VP8L[0]/lz77").unwrap() else { panic!("lz77") };
+            ed.tree().unwrap().node(n).unwrap().span.len
+        };
+        let tail = vec![0x5A; old as usize + 1];
+        apply(&mut ed, &MutationOp::SetField { target: "webp/VP8L[0]/lz77".into(), value: FieldValue::Bytes(tail) }).unwrap();
+        let payload_len = vp8l_transforms().len() as u64 + 1;
+        assert_eq!(field_u64(&ed, "webp/VP8L[0]/chunk_size"), payload_len);
+        let out = reparse(&mut ed);
+        assert!(out.issues.iter().all(|i| i.severity != Severity::Error), "{:?}", out.issues);
+        assert!(out.tree.resolve_path("webp/VP8L[0]/huffman[0]").is_some());
     }
 }
