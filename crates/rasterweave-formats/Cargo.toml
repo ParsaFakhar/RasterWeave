@@ -19,6 +19,8 @@ weezl = { workspace = true, optional = true }
 gif = { workspace = true, optional = true }
 # F030: GIF frame-compositing differential oracle (image umbrella, D003).
 image = { workspace = true, optional = true }
+# F036: baseline JPEG decode oracle (valid fixtures only; never gates editing, D003).
+zune-jpeg = { workspace = true, optional = true }
 
 [features]
 # Differential oracle for valid PNGs (D003); never gates editing.
@@ -27,6 +29,8 @@ oracle-png = ["dep:png"]
 oracle-gif = ["dep:weezl", "dep:gif"]
 # F030: compositing (disposal/blending) differential oracle; never gates editing.
 oracle-gif-composite = ["dep:image"]
+# F036: differential oracle for valid baseline JPEGs (zune-jpeg 0.5.15).
+oracle-jpeg = ["dep:zune-jpeg"]
 
 [dev-dependencies]
 # (fixtures use the regular flate2 dependency; tolerant decode is our own code, D008)

@@ -336,6 +336,7 @@ dependencies = [
  "rasterweave-core",
  "thiserror",
  "weezl 0.2.1",
+ "zune-jpeg",
 ]
 
 [[package]]

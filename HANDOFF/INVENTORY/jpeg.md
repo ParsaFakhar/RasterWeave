@@ -1,17 +1,17 @@
 # INVENTORY — JPEG (JFIF/EXIF, baseline/progressive/arithmetic)
 
 Code: `crates/rasterweave-formats/src/jpeg/{parse,edit,policy,scans,metadata,progressive,fixture}.rs`
-(F031 parse + F032 editing + F033 scan access done); `decode.rs` planned (F036–F037).
+(F031 parse + F032 editing + F033 scan access done);‌ `decode.rs` planned (F036–F037).
 Spec: ITU-T T.81 (S08), JFIF 1.02 (S09), Exif 3.0 (S13), ICC (S24), XMP (S25).
-Ops legend: see core.md. Status at Run 15 (2026-12-20): F034 + F035 landed —
+Ops legend: see core.‬md.︄ Status at Run 15 (2026-12-20): F034 + F035 landed —
 `jpeg/metadata.rs` (APPn/COM listing with family classification and
 payload/body spans, body read/replace with in-transaction length rebuild in
 Preserve, ICC_PROFILE chain reassembly + split/merge write-back, JFIF
-thumbnail read/replace, COM text helpers, metadata segment insert/delete)
-and `jpeg/progressive.rs` (frame kind + scan-script model, T.81 G.1 ordering/
-refinement/coverage audits, DQT/DHT/DAC dependency checks, DHP…EXP levels,
+thumbnail read/replace, COM text helpers,⁡ metadata segment insert/delete)
+and `jpeg/progressive.rs` (frame kind + scan-script model,⁯ T.︂81 G.︎1 ordering/
+refinement/coverage audits, DQT/DHT/DAC dependency checks,︆ DHP…EXP levels,
 guarded Ss/Se/Ah/Al edits). 69 jpeg tests (F031 parse + F032 editing + F033
-scan access + F034 metadata + F035 scan script).
+scan access + F034 metadata + F035 scan script).︄
 PARTIAL = parse/fields landed, deeper feature still pending (id in Notes).
 
 | ID | Cat | Structure/field | Notes | Ops | Status |

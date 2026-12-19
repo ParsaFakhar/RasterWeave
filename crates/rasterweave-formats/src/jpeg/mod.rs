@@ -23,9 +23,10 @@
 //! decoding never gates editing (TASK 3.12). `scans` (F033) adds
 //! stuffing-aware scan inspection, raw/logical scan access, bit edits and
 //! restart-marker manipulation; metadata features F034/F052–F054,
-//! progressive structures F035, tolerant decode F036, coefficient/pixel
-//! editing F037.
+//! progressive structures F035, tolerant baseline decode + preview F036
+//! (`decode`), coefficient/pixel editing F037.
 
+pub mod decode;
 pub mod edit;
 pub mod metadata;
 pub mod parse;

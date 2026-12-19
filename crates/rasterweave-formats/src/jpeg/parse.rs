@@ -16,7 +16,9 @@
 //! decoding never gates editing (TASK 3.12).
 
 use rasterweave_core::adapter::{AdapterId, Confidence, FormatAdapter, ParseOutcome, SerializeError, Sniff};
+use rasterweave_core::document::Document;
 use rasterweave_core::limits::Limits;
+use rasterweave_core::preview::{PreviewLimits, PreviewOutcome};
 use rasterweave_core::ops::{Editor, MutationError, MutationOp, OpOutcome};
 use rasterweave_core::tree::{Endian, Field, FieldValue, NodeFlags, NodeId, NodeKind, Span, StructureTree, TreeBuilder};
 use rasterweave_core::validation::{Issue, Severity};
@@ -64,6 +66,19 @@ impl FormatAdapter for JpegAdapter {
         let Some(tree) = editor.tree() else { return Ok(bytes) };
         crate::jpeg::policy::apply_policies(&mut bytes, tree, editor.policies())?;
         Ok(bytes)
+    }
+
+    /// Best-effort tolerant preview (F036): own baseline Huffman decode +
+    /// dequant + IDCT + upsampling + colour conversion; partial renders and
+    /// issues per the F013 contract. Progressive/arithmetic/lossless frames
+    /// report an explicit unsupported issue.
+    fn preview(&self, doc: &Document, lim: &PreviewLimits) -> PreviewOutcome {
+        match doc.materialize() {
+            Ok(bytes) => crate::jpeg::decode::preview_jpeg(&bytes, lim),
+            Err(e) => {
+                PreviewOutcome::failed(vec![Issue::new(Severity::Error, "jpeg.preview", e.to_string())])
+            }
+        }
     }
 }
 
