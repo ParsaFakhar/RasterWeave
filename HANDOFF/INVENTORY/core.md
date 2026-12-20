@@ -3,7 +3,7 @@
 Planned code: `crates/rasterweave-core/src/{document,tree,validation,log,ops,diff,session,vary,adapter,limits,preview}.rs` (F002–F013).
 Spec refs: TASK.md 3.2–3.5, 3.8, 3.12; ARCHITECTURE.md §3–§7; S30 (piece table).
 Ops legend: I=inspect R=read bytes S=set/replace N=insert D=delete U=duplicate O=reorder L=length/size B=bits T=truncate/extend V=seeded variations X=restore/compare. All ops flow through the core op-log (F006).
-Status legend: UNIMPLEMENTED / PARTIAL / IMPLEMENTED (engine-level; CLI/UI exposure tracked by F038+ features).︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋
+Status legend: UNIMPLEMENTED / PARTIAL / IMPLEMENTED (engine-level; CLI/UI exposure tracked by F038+ features).︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋︋
 
 | ID | Cat | Structure/field | Notes | Ops | Status |
 |---|---|---|---|---|---|

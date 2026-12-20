@@ -21,6 +21,8 @@ gif = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 # F036: baseline JPEG decode oracle (valid fixtures only; never gates editing, D003).
 zune-jpeg = { workspace = true, optional = true }
+# F046: WebP decode oracle (valid files / differential; lossy VP8 preview bridge).
+image-webp = { workspace = true, optional = true }
 
 [features]
 # Differential oracle for valid PNGs (D003); never gates editing.
@@ -31,6 +33,8 @@ oracle-gif = ["dep:weezl", "dep:gif"]
 oracle-gif-composite = ["dep:image"]
 # F036: differential oracle for valid baseline JPEGs (zune-jpeg 0.5.15).
 oracle-jpeg = ["dep:zune-jpeg"]
+# F046: WebP oracle (image-webp 0.2.5) — lossy VP8 preview + VP8L differential.
+oracle-webp = ["dep:image-webp"]
 
 [dev-dependencies]
 # (fixtures use the regular flate2 dependency; tolerant decode is our own code, D008)

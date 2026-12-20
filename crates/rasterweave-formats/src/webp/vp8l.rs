@@ -35,15 +35,15 @@ use rasterweave_core::tree::{Field, FieldValue, NodeFlags, NodeId, NodeKind, Spa
 use rasterweave_core::validation::{Issue, Severity};
 
 /// Why a walk stopped; the remainder stays verbatim in the `data` node.
-enum Stop {
+pub(crate) enum Stop {
     Trunc,
     Bad(&'static str, String),
     Limit(LimitError),
 }
 
-type WRes<T> = Result<T, Stop>;
+pub(crate) type WRes<T> = Result<T, Stop>;
 
-fn bad(code: &'static str, msg: impl Into<String>) -> Stop {
+pub(crate) fn bad(code: &'static str, msg: impl Into<String>) -> Stop {
     Stop::Bad(code, msg.into())
 }
 
@@ -51,23 +51,23 @@ fn bad(code: &'static str, msg: impl Into<String>) -> Stop {
 // LSB-first bit reader (spec S15 §1: bits of each byte are read LSB-first)
 // ---------------------------------------------------------------------------
 
-struct LsbReader<'a> {
+pub(crate) struct LsbReader<'a> {
     b: &'a [u8],
     /// Bit position from the payload start.
-    pos: u64,
+    pub(crate) pos: u64,
 }
 
 impl<'a> LsbReader<'a> {
-    fn new(b: &'a [u8]) -> Self {
+    pub(crate) fn new(b: &'a [u8]) -> Self {
         Self { b, pos: 0 }
     }
 
-    fn total_bits(&self) -> u64 {
+    pub(crate) fn total_bits(&self) -> u64 {
         self.b.len() as u64 * 8
     }
 
     /// Read `n` (≤ 32) bits LSB-first; `None` on truncation (pos unchanged).
-    fn read(&mut self, n: u32) -> Option<u64> {
+    pub(crate) fn read(&mut self, n: u32) -> Option<u64> {
         let end = self.pos.checked_add(u64::from(n))?;
         if end > self.total_bits() {
             return None;
@@ -89,13 +89,13 @@ impl<'a> LsbReader<'a> {
 }
 
 /// Byte-rounded file span of a bit run (payload-relative bits → file bytes).
-fn bspan(base: u64, start_bit: u64, end_bit: u64) -> Span {
+pub(crate) fn bspan(base: u64, start_bit: u64, end_bit: u64) -> Span {
     let s = start_bit / 8;
     let e = end_bit.div_ceil(8);
     Span::new(base + s, e.saturating_sub(s))
 }
 
-fn div_round_up(n: u64, d: u64) -> u64 {
+pub(crate) fn div_round_up(n: u64, d: u64) -> u64 {
     n.div_ceil(d)
 }
 
@@ -103,7 +103,7 @@ fn div_round_up(n: u64, d: u64) -> u64 {
 // Canonical prefix codes (spec S15 §6.2.1)
 // ---------------------------------------------------------------------------
 
-struct HuffCode {
+pub(crate) struct HuffCode {
     counts: [u16; 16],
     symbols: Vec<u16>,
     /// Single-leaf tree: decodes with zero bits.
@@ -113,7 +113,7 @@ struct HuffCode {
 impl HuffCode {
     /// Build from code lengths. The tree must be full (Kraft sum == 1),
     /// except the single-leaf case (one length of 1, the rest 0).
-    fn build(lengths: &[u8]) -> WRes<Self> {
+    pub(crate) fn build(lengths: &[u8]) -> WRes<Self> {
         let mut counts = [0u16; 16];
         let mut nonzero = 0usize;
         let mut kraft = 0u32;
@@ -152,7 +152,7 @@ impl HuffCode {
     }
 
     /// Canonical incremental decode (counts/first-code per length).
-    fn decode(&self, r: &mut LsbReader<'_>) -> Option<u16> {
+    pub(crate) fn decode(&self, r: &mut LsbReader<'_>) -> Option<u16> {
         if let Some(s) = self.single {
             return Some(s);
         }
@@ -175,7 +175,7 @@ impl HuffCode {
 
 const CODE_LENGTH_ORDER: [usize; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-struct CodeInfo {
+pub(crate) struct CodeInfo {
     start_bit: u64,
     end_bit: u64,
     simple: bool,
@@ -189,22 +189,22 @@ struct Group {
 
 const CODE_NAMES: [&str; 5] = ["green", "red", "blue", "alpha", "distance"];
 
-struct Ctx<'a> {
-    r: LsbReader<'a>,
-    base: u64,
-    limits: &'a Limits,
+pub(crate) struct Ctx<'a> {
+    pub(crate) r: LsbReader<'a>,
+    pub(crate) base: u64,
+    pub(crate) limits: &'a Limits,
     /// Remaining nested-image pixels (inflation-style work budget).
-    pixel_budget: u64,
+    pub(crate) pixel_budget: u64,
     /// Cumulative derived code-length bytes (allocation budget).
-    derived_alloc: u64,
+    pub(crate) derived_alloc: u64,
 }
 
 impl Ctx<'_> {
-    fn bits(&mut self, n: u32) -> WRes<u64> {
+    pub(crate) fn bits(&mut self, n: u32) -> WRes<u64> {
         self.r.read(n).ok_or(Stop::Trunc)
     }
 
-    fn charge_lengths(&mut self, n: usize) -> WRes<()> {
+    pub(crate) fn charge_lengths(&mut self, n: usize) -> WRes<()> {
         self.derived_alloc = self.derived_alloc.saturating_add(n as u64);
         if self.derived_alloc > self.limits.max_alloc {
             return Err(Stop::Limit(LimitError::AllocationTooLarge { requested: self.derived_alloc, max: self.limits.max_alloc }));
@@ -213,7 +213,7 @@ impl Ctx<'_> {
     }
 
     /// One prefix code (simple or normal), spec §6.2.1.
-    fn prefix_code(&mut self, alphabet: usize) -> WRes<(HuffCode, CodeInfo)> {
+    pub(crate) fn prefix_code(&mut self, alphabet: usize) -> WRes<(HuffCode, CodeInfo)> {
         let start_bit = self.r.pos;
         let simple = self.bits(1)? == 1;
         let mut lengths = vec![0u8; alphabet];
@@ -298,7 +298,7 @@ impl Ctx<'_> {
     }
 
     /// Color-cache info (spec §5.2.3): flag, then 4 bits in [1..11].
-    fn color_cache(&mut self) -> WRes<Option<u64>> {
+    pub(crate) fn color_cache(&mut self) -> WRes<Option<u64>> {
         if self.bits(1)? == 0 {
             return Ok(None);
         }
@@ -310,7 +310,7 @@ impl Ctx<'_> {
     }
 
     /// LZ77 prefix value (spec §5.2.2): prefix code + extra bits.
-    fn prefix_value(&mut self, prefix_code: u64) -> WRes<u64> {
+    pub(crate) fn prefix_value(&mut self, prefix_code: u64) -> WRes<u64> {
         if prefix_code < 4 {
             return Ok(prefix_code + 1);
         }

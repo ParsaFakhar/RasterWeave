@@ -54,6 +54,15 @@ impl FormatAdapter for WebpAdapter {
 
     /// Export with requested `webp.riff_size` / `webp.chunk_size` fixups
     /// (F043). Fixups touch only the materialized copy (D021).
+    /// Best-effort tolerant preview (F046): own VP8L decoder; lossy VP8
+    /// via the oracle-webp bridge; animation named-unavailable (F047).
+    fn preview(&self, doc: &Document, lim: &PreviewLimits) -> PreviewOutcome {
+        match doc.materialize() {
+            Ok(bytes) => crate::webp::decode::preview_webp(&bytes, lim),
+            Err(e) => PreviewOutcome::failed(vec![Issue::new(Severity::Error, "webp.preview", e.to_string())]),
+        }
+    }
+
     fn serialize(&self, editor: &Editor) -> Result<Vec<u8>, SerializeError> {
         let mut bytes = editor.materialize()?;
         let Some(tree) = editor.tree() else { return Ok(bytes) };

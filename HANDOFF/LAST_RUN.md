@@ -1,0 +1,156 @@
+# LAST_RUN.md — F046 M1 (VP8L decoder) DONE & committed, webp 75/75. M2 (ALPH + container + preview + oracle) written but NOT compiling — the fix is two missing imports in parse.rs (§0). M3/M4 not started.
+
+## 0. State of the tree + the ONE blocking fix
+- Committed: `b9e1b8e` (run 27 start, TASK.md drift restore **D051**) and `bb78f48`
+  (**M1**: `webp/decode.rs` VP8L decoder + 15 tests, mod.rs wiring). Targeted webp **75/75**.
+- Uncommitted: `Cargo.toml` (image-webp optional + `oracle-webp` feature), `Cargo.lock`,
+  `decode.rs` (the M2 section), `parse.rs` (the preview override).
+- **`cargo check -p rasterweave-formats` currently FAILS (7 errors).** CONFIRMED cause:
+  `webp/parse.rs` has NO `Document` / `PreviewLimits` / `PreviewOutcome` imports, but the new
+  `fn preview` override uses all three (`error[E0433]: cannot find type PreviewOutcome` at
+  parse.rs:62). Its import block is only adapter/limits/ops/tree/validation. **Add:**
+  ```rust
+  use rasterweave_core::document::Document;
+  use rasterweave_core::preview::{PreviewLimits, PreviewOutcome};
+  ```
+  (`Document` lives at `rasterweave_core::document::Document` — png/parse.rs precedent.)
+  The remaining E0277/E0308/E0425 are PROBABLE cascades of the same unresolved types.
+  After adding them, re-run check and read the **head** of the error list, not the tail —
+  the M2 section of decode.rs has never been compiled once, so any surviving error is there.
+- The `fn preview` override itself is correct and matches the png precedent:
+  `match doc.materialize() { Ok(bytes) => crate::webp::decode::preview_webp(&bytes, lim),
+  Err(e) => PreviewOutcome::failed(vec![Issue::new(Severity::Error, "webp.preview", e.to_string())]) }`.
+- F001–F045 DONE. Gate baseline **590 = 108 core + 428 formats + 54 cli**, zero warnings.
+  With M1's 15 tests: formats **443**, gate **605**. Do not re-run F043/F044/F045 gates.
+- `init.sh` ends with `cargo check -q` → "init ok" proves the *committed* tree compiled at
+  session start; it does NOT cover the uncommitted M2 work.
+- cwd = WORKSPACE ROOT, repo ./project. `cd project` PERSISTS within one bash call — always
+  `(cd project && …)`; never pass cwd. `export PATH="$HOME/.cargo/bin:$PATH"` every Rust call.
+- **edit_file tool is UNRELIABLE** (silent no-ops; once duplicated mod.rs's tail). Use python
+  with `assert s.count(old)==1` + atomic rename, verify with grep.
+- Gate = `cargo test --workspace` + `cargo check --workspace --all-targets`, zero warnings.
+  No clippy/fmt. `grep -c` exits 1 on zero — use `|| true`.
+
+## 1. ONE batch
+    (cd project && git log --oneline -3 ; git status --porcelain)
+    sha256sum HANDOFF/TASK.md            # expect 74e88aee…
+    tail -2 HANDOFF/DECISIONS.md         # D051 (drift) last; D052 free for the F046 decision
+    grep -n "^use" crates/rasterweave-formats/src/webp/parse.rs
+- **TASK.md drift is RECURRING** (17th handled, D051): the squash re-injects invisible Cf +
+  variation selectors **plus synonym paraphrase** ("required"→"requisite", "must not"→"mustn't",
+  "each"→"every", "exhaustive"→"complete in coverage", behaviour/behavior). **Stripping invisible
+  chars does NOT restore the hash even with FE00–FE0F included** — verified again this run.
+  If drifted: restore verbatim from `dc25416` (run 22; `2bc44d8` run 17 also clean), verify
+  74e88aee…, ONE drift DECISIONS entry, commit. Do not re-investigate or re-hash every commit.
+- Upload = GitHub UI boilerplate → ignore. AMENDMENTS still "(No amendments yet.)".
+
+## 2. CONFIRMED — do NOT re-fetch, re-derive, or re-test
+**Already exposed in vp8l.rs (19 count-asserted edits, applied — don't redo):**
+`Stop`, `WRes`, `bad`, `LsbReader` (+`pos`, `new`, `total_bits`, `read`), `bspan`, `div_round_up`,
+`HuffCode` (+`build`, `decode`), `CodeInfo`, `Ctx` (+ALL fields `r/base/limits/pixel_budget/
+derived_alloc`, methods `bits/charge_lengths/prefix_code/color_cache/prefix_value`) are
+`pub(crate)`. `LsbReader.b`, `nested_pixels`, `nested_image` stay private. decode.rs imports
+these — **do not rewrite the reader or Huffman machinery.**
+**VP8L decode facts (S15 + libwebp vp8l_dec.c — settled):**
+- `CODE_TO_PLANE[120]` is transcribed in decode.rs. `PlaneCodeToDistance`: `code =
+  table[plane-1]; yoffset = code>>4; xoffset = 8 - (code&0xf); dist = yoffset*xsize + xoffset`,
+  clamp ≥1. plane>120 → `dist = plane-120`. **xoffset CAN BE NEGATIVE** (code 4 → 8-9 = -1):
+  the arithmetic MUST be i64. `xoffset as u64` wraps and panics in debug — this was a real bug,
+  already fixed. Do not "simplify" it back to unsigned.
+- Prefix→plane→distance is two steps: `prefix_value(sym)` gives the PLANE code, then the map.
+  **prefix 0 → plane 1 → dist = WIDTH (pixel above); prefix 1 → plane 2 → dist 1 (left);
+  plane 6 (dist 2) needs prefix 4 + one extra bit = 1.** Three test bugs came from confusing
+  these — the fixtures are now correct.
+- Color cache: hash `(0x1e35a7bd_u32.wrapping_mul(argb)) >> (32 - bits)`. Spec §5.2.3 verbatim:
+  *"inserting all pixels, whether generated by backward reference or as literals, into the cache
+  in the order they appear in the stream."* decode.rs inserts on literals, on EACH copied pixel,
+  and on cache hits. `wrapping_mul` is the spec-defined hash, not parsed-value arithmetic —
+  the checked_* rule targets lengths/offsets/counts/dimensions. Leave it.
+- **Canonical codes go on the wire MSB-first** even though the reader is LSB-first: the reader
+  accumulates the first bit read as the code's HIGH bit. Test helper `push_code` loops
+  `(0..len).rev()`. Getting this backwards silently corrupts every multi-bit code.
+- Inverse transforms run in REVERSE read order; color-indexing stores `expanded_width` (the
+  width before bundling) so expansion works regardless of transform order. Predictor borders:
+  (0,0)→0xff000000, y==0→L, x==0→T, **rightmost column TR = leftmost pixel of the SAME row**;
+  mode>13 → one `webp.vp8l.predictor_mode` issue + mode 0. Cross-color element channels:
+  g2r = BLUE, g2b = GREEN, r2b = RED; delta = `(int8 t * int8 c) >> 5`.
+- Palette pixels are **subtraction-coded deltas**, not colors. In the 4-color fixture the red
+  deltas are {1,3}, blue all 3, alpha 255,0,0,0 — not the target values.
+**ALPH (S14 + libwebp `alpha_dec.c`):**
+- The file is **`src/dec/alpha_dec.c`**, NOT `alphadec.c` (404). Already checked.
+- Header byte: method bits 0–1, filter 2–3, preprocessing 4–5, reserved 6–7. Method 0 = raw
+  w*h bytes; 1 = VP8L image stream **without** the 5-byte signature/dims header, alpha = GREEN.
+- **`VP8LDecodeAlphaHeader` calls `DecodeImageStream(w, h, is_level0=1, …)` — transforms AND
+  meta-prefix ARE allowed for ALPH.** The earlier "level0=0" assumption was WRONG and was
+  corrected against libwebp chunk 10. decode.rs already passes `true`. Do not revert.
+- Unfilter borders: horizontal/gradient left-most → above; vertical/gradient top-most → left;
+  (0,0) → 0; gradient = clamp(A+B−C). Preprocessing is informative only (Info issue, never applied).
+**image-webp 0.2.5 (read from the cargo registry source — authoritative):**
+- `WebPDecoder::new(Cursor<&[u8]>) -> Result<_, DecodingError>`; `dimensions()`, `has_alpha()`,
+  `is_animated()`, `set_memory_limit(usize)`.
+- **Output is RGBA8 if `has_alpha()`, else RGB8 (3 bytes/px).** `read_image(buf)` requires
+  `buf.len() == w*h*bpp` EXACTLY (else `DecodingError::ImageTooLarge`). The bridge expands
+  RGB8→RGBA8 with alpha 255. Already written — don't re-check the API.
+- Workspace already pins `image-webp = "0.2.5"`; the formats crate now has it optional behind
+  **`oracle-webp`** (non-default, oracle-jpeg precedent). `cargo check --features oracle-webp`
+  compiled successfully.
+**Core / CLI facts (checked — settled):**
+- `PreviewOutcome { image: Option<PreviewImage>, partial, issues }` + `success/partial/failed`.
+  `PreviewImage::downscaled(lim)` is the preview-only clamp. **preview_png builds the full
+  image with a struct literal then `.downscaled(lim)`** — preview_webp mirrors that; do not
+  switch to `PreviewImage::new` (it re-checks caps and would reject large full-res decodes).
+- `Limits`: max_alloc 256 MiB, max_inflate 512 MiB, max_nodes 2^20. Pixel budget =
+  `max_inflate / 4`. `Issue::new(sev, code, msg)` takes `impl Into<String>` for both.
+- **The CLI has NO `pixels` command.** PNG/JPEG/BMP/GIF pixel editing is library-level API only
+  (`png/pixels.rs`, `jpeg/pixels.rs`); the CLI exposes `preview` generically via
+  `guarded_preview`. F046 follows that precedent — **do not add a CLI pixel command.**
+- `Editor::materialize()` → Result<Vec<u8>, MutationError>; `Document::materialize()` →
+  Result<Vec<u8>, DocError>. No indexing lint in the workspace; `[profile.dev] debug = false`.
+**Fixture-writer helpers already in decode.rs tests (reuse, don't reinvent):**
+`single8` (one 8-bit symbol, 0 bits/decode), `normal_code` (fixed CL tree: symbols 0..12 at
+4 bits, 13..18 at 5 → 13/16+6/32 = 1, full; num_code_lengths 19; max_symbol flag 0; lengths
+emitted literally), `canonical`, `push_code`. For a fixed-length green code over 280 symbols
+the complete-tree split is **232 at 8 bits + 48 at 9** (2x+280−x = 512) if M4 needs it.
+**Tooling:** the fetch tool rewrites URLs to an aliyuncs proxy — **always pass the canonical
+URL** (developers.google.com/… , raw.githubusercontent.com/…) with chunkIndex; pasting the
+proxy URL gives signature errors (cost several calls this run).
+
+## 3. Remaining work (STATE.json `next_action` has the full M1–M4 plan)
+1. Fix the imports (§0) → `cargo check -p rasterweave-formats` clean.
+2. **M2 tests are NOT written yet.** Planned: ALPH raw / horizontal / vertical / gradient
+   (2x2 gradient deltas 10,5,7,3 → 10,15,17,25) / VP8L-compressed (method 1, no dims header) /
+   with a predictor transform / truncated / bad method; decode_webp lossless, animated →
+   `webp.decode.animation`, lossy without the feature → `webp.decode.vp8_unavailable`,
+   ALPH+VP8L combine (only when VP8L alpha is fully opaque) and ignore branches;
+   preview success + downscale + partial; adapter-hook parity with preview_webp.
+3. **M3**: `#[cfg(feature="oracle-webp")]` differential tests — our VP8L decode vs image-webp
+   on the valid fixtures. **No pure-Rust lossy WebP encoder exists** (the image crate's webp
+   encoder is lossless-only), so a real lossy fixture cannot be generated in-repo: test the
+   lossy oracle path for *graceful failure* on the synthetic `vp8_data()` and record a
+   user-local check with a real lossy file in TEST_PLAN. Do not hunt for an encoder.
+4. **M4**: `webp/encode.rs` (own VP8L encoder: canonical Huffman ≤15 via frequency halving,
+   simple codes for ≤2 symbols, code-length repeats, no transforms/cache, single group) +
+   `webp/pixels.rs` (`pixels`/`set_pixels`/`reencode`, png/jpeg precedent). Lossy source
+   re-encodes as **VP8L** — an explicit codec switch, to be recorded in D052. Animated files
+   refused by name (F047). Container surgery via the existing `fields.rs` size fixups in ONE
+   transaction.
+5. Targeted `cargo test -p rasterweave-formats webp` → then ONE gate (expect **605** = 108 +
+   443 + 54 before M2/M3/M4 tests) + `cargo check --workspace --all-targets`, zero warnings.
+
+## 4. Records (none written for F046 yet)
+- **D052** is the F046 feature decision (D051 was taken by the run-27 drift entry).
+- **decode.rs already cites S35 and S36 in its doc comments but SOURCES.md does not have them.**
+  Add: **S35** = libwebp `src/dec/vp8l_dec.c` (kCodeToPlane / PlaneCodeToDistance /
+  VP8LDecodeAlphaHeader is_level0=1), **S36** = libwebp `src/dec/alpha_dec.c` (ALPH header
+  layout), **S37** = image-webp 0.2.5 decoder API. S34 (vp8_dec.c) is the last recorded entry.
+- Then TEST_PLAN Run 27/28, FORMAT_MATRIX WebP decode/preview cells + an update line after the
+  Run-26 line (NOT EOF), INVENTORY/webp.md **W28** (pixels) + shard counts, MUTATION_INVENTORY
+  webp row + totals (read current, don't recount), STATE.json (F046 DONE/passes,
+  current_feature F047, concrete next_action), STATE.md (PRESERVE the gotchas, append F046's).
+- Remaining webp after F046: **W29 frame ops → F047**; partials W24/W25/W26 (ICCP/EXIF/XMP → F047).
+  Inventory currently 26/3/2/0 (31 rows), workspace totals 169/21/244/3 = 437.
+
+## 5. NEXT ACTION
+§0 import fix → check clean → §3 M2 tests → M3 → M4 → ONE gate → §4 records → commit.
+Do not redo F001–F045 or M1. Do not re-verify §2. Do not re-fetch S15/S35/S36 or the
+image-webp docs. Do not rewrite vp8l.rs's reader/Huffman code or the distance table.

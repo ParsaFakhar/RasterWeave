@@ -29,6 +29,7 @@
 //! Contract: `serialize(parse(bytes)) == bytes` for unmodified input;
 //! decoding never gates editing (TASK 3.12).
 
+pub mod decode;
 pub mod fields;
 pub mod parse;
 pub mod policy;
@@ -38,5 +39,6 @@ mod vp8l;
 #[cfg(test)]
 mod fixture;
 
+pub use decode::{decode_vp8l, DecodedWebp};
 pub use fields::{delete_chunk, duplicate_chunk, insert_chunk, reorder_chunk};
 pub use parse::WebpAdapter;

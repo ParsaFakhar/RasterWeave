@@ -384,6 +384,7 @@ dependencies = [
  "flate2",
  "gif",
  "image",
+ "image-webp",
  "png",
  "rasterweave-core",
  "thiserror",
